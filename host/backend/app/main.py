@@ -1,11 +1,13 @@
 """QNX2Studio host API."""
 from __future__ import annotations
 
-from fastapi import FastAPI
+from typing import Literal
+
+from fastapi import Depends, FastAPI
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field, StrictBool, StrictInt
 
-from . import projects, runner
+from . import observe, projects, runner
 
 app = FastAPI(title="QNX2Studio", version="0.1.0")
 
@@ -90,3 +92,79 @@ def builds(project_id: str) -> list[dict]:
 @app.get("/api/projects/{project_id}/runs")
 def runs(project_id: str) -> list[dict]:
     return projects.list_runs(project_id)
+
+
+# ---- observation (read only) --------------------------------------------------------
+
+@app.get("/api/mode")
+def mode() -> dict:
+    return {"host_mode": observe.host_mode(), "live_target_mode": observe.target_access_mode()}
+
+
+@app.get("/api/observe/conv1")
+def observe_conv1(project_id: str, target: str = observe.LIVE) -> dict:
+    return observe.observe_conv1(project_id, target)
+
+
+# ---- demo CONTROL path (isolated regression, V13) ------------------------------------
+# Every route below runs write_guard first, so OBSERVE hosts and mode mismatches are
+# refused before the request body is read and before anything reaches the target.
+
+def write_guard() -> None:
+    observe.check_write_allowed()
+
+
+DEVICE_PATH = r"^/dev/twin(/[A-Za-z0-9_]+){1,5}$"
+
+
+class ControlRequest(BaseModel):
+    device_path: str = Field(pattern=DEVICE_PATH)
+    value: Literal["RUN", "STOP"]
+    expect_blocked: StrictBool = False
+
+
+class FaultRequest(BaseModel):
+    action: Literal["BREACH", "RESET"]
+
+
+class StressRequest(BaseModel):
+    enabled: StrictBool
+
+
+def _forward(endpoint: str, payload: dict) -> JSONResponse:
+    try:
+        status, body = observe.adaptor_post(endpoint, payload)
+    except observe.httpx.HTTPError:
+        return JSONResponse(status_code=503, content={"ok": False, "reason": "TARGET_UNAVAILABLE"})
+    return JSONResponse(status_code=status, content=body)
+
+
+@app.post("/api/control", dependencies=[Depends(write_guard)])
+def control(req: ControlRequest) -> JSONResponse:
+    payload = {"path": req.device_path, "value": req.value}
+    if req.expect_blocked:
+        payload["expect_blocked"] = True
+    return _forward("control", payload)
+
+
+@app.post("/api/fault", dependencies=[Depends(write_guard)])
+def fault(req: FaultRequest) -> JSONResponse:
+    return _forward("fault", {"action": req.action})
+
+
+@app.post("/api/stress", dependencies=[Depends(write_guard)])
+def stress(req: StressRequest) -> JSONResponse:
+    return _forward("stress", {"enabled": req.enabled})
+
+
+@app.get("/api/demo/status")
+def demo_status() -> JSONResponse:
+    """Controller status is only queried in CONTROL mode; OBSERVE never asks for it."""
+    if observe.host_mode() != observe.CONTROL:
+        raise projects.ProjectError(409, "CONTROLLER_STATUS_NOT_QUERIED_IN_OBSERVE", host_mode=observe.OBSERVE)
+    try:
+        return JSONResponse(content=observe.adaptor_get("status"))
+    except observe.httpx.HTTPStatusError as exc:
+        return JSONResponse(status_code=exc.response.status_code, content={"ok": False, "reason": "STATUS_UNAVAILABLE"})
+    except (observe.httpx.HTTPError, ValueError):
+        return JSONResponse(status_code=503, content={"ok": False, "reason": "TARGET_UNAVAILABLE"})

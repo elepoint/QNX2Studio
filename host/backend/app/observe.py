@@ -7,6 +7,9 @@ from pathlib import Path
 
 import httpx
 
+from . import projects
+from .projects import ProjectError
+
 LIVE = "LIVE_QNX"
 MOCK = "MOCK_QNX"
 QUEUE_PATH = "/dev/twin/Lab/Conv1/QueueDepth"
@@ -73,3 +76,82 @@ def read_mock_signals(project_dir: Path) -> dict:
                             ("target_speed_pct", "target_speed_pct.txt", SPEED_PATH)):
         out[key] = dict(_classify((folder / name).read_text(encoding="ascii", errors="replace")), path=path)
     return out
+
+
+# ---- access mode (C3) ---------------------------------------------------------------
+
+OBSERVE, CONTROL = "OBSERVE", "CONTROL"
+_last_good: dict = {}
+
+
+def host_mode() -> str:
+    """Explicit host policy from QNX2STUDIO_ACCESS_MODE; anything unknown fails closed to OBSERVE."""
+    return CONTROL if os.environ.get("QNX2STUDIO_ACCESS_MODE", "").strip().upper() == CONTROL else OBSERVE
+
+
+def adaptor_post(endpoint: str, payload: dict, timeout: float = 3.0) -> tuple[int, dict]:
+    response = httpx.post(f"{adaptor_url()}/api/{endpoint}", json=payload, timeout=timeout, trust_env=False)
+    try:
+        body = response.json()
+    except ValueError:
+        body = {"ok": False, "reason": "INVALID_TARGET_RESPONSE"}
+    return response.status_code, body
+
+
+def target_access_mode() -> str | None:
+    try:
+        return adaptor_get("health", 1.0).get("access_mode")
+    except (httpx.HTTPError, ValueError):
+        return None
+
+
+def check_write_allowed() -> None:
+    """Gate for every request that can change the target. Never switches modes by itself."""
+    host = host_mode()
+    if host != CONTROL:
+        raise ProjectError(409, "READ_ONLY_OBSERVE_MODE", host_mode=host, target_mode=None)
+    target = target_access_mode()
+    if target != CONTROL:
+        raise ProjectError(409, "ACCESS_MODE_MISMATCH", host_mode=host, target_mode=target or "UNKNOWN")
+
+
+def observe_conv1(project_id: str, target: str) -> dict:
+    """One payload for canvas and panel: both bound signals, no controller query, no State needed."""
+    if target not in (LIVE, MOCK):
+        raise ProjectError(400, "INVALID_TARGET")
+    root = projects.project_dir(project_id)
+    reading = read_live_signals() if target == LIVE else read_mock_signals(root)
+    keys = ("queue_depth", "target_speed_pct")
+    memo_key = (project_id, target)
+    if reading["connection"] == "CONNECTED":
+        _last_good[memo_key] = {"observed_at": reading["observed_at"], **{k: reading[k] for k in keys}}
+        signals = {k: reading[k] for k in keys}
+        last = None
+    else:
+        last = _last_good.get(memo_key)
+        # Disconnected: the live value is cleared, the last good observation stays labelled as past.
+        signals = {k: dict(reading[k], state="STALE" if last else "ERROR",
+                           last_observed_raw=last[k]["raw"] if last else None,
+                           last_observed_at=last["observed_at"] if last else None) for k in keys}
+    runs = [r for r in projects.list_runs(project_id) if r["target"] == target]
+    latest = runs[-1] if runs else None
+    current_sha = projects.read_source(project_id)["sha256"]
+    speed = signals["target_speed_pct"]
+    if reading["connection"] != "CONNECTED":
+        attribution = {"status": "DISCONNECTED", "run_id": None}
+    elif speed["state"] != "VALID":
+        attribution = {"status": "WAITING", "run_id": None}
+    elif latest and latest.get("value_attributed_to_run") and latest["decision"]["target_speed_pct"] == speed["value"] \
+            and latest["input"]["queue_depth"] in (None, signals["queue_depth"]["value"]):
+        attribution = {"status": "RUN_CONFIRMED", "run_id": latest["run_id"], "build_id": latest["build_id"]}
+    else:
+        attribution = {"status": "OBSERVED_ONLY", "run_id": None}  # "Observed value - run unconfirmed"
+    return {
+        "project_id": project_id, "target": target,
+        "access_mode": {"host": host_mode(), "target": reading.get("access_mode")},
+        "connection": reading["connection"], "observed_at": reading["observed_at"],
+        "last_observed_at": last["observed_at"] if last else None,
+        "controller_status": "NOT_QUERIED", "signals": signals, "run_attribution": attribution,
+        "last_run_id": latest["run_id"] if latest else None,
+        "source_dirty": bool(latest and latest["source_sha256"] != current_sha),
+    }

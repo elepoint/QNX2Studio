@@ -1,0 +1,154 @@
+import json
+
+import httpx
+import pytest
+
+from conftest import make_client
+
+Q = "/dev/twin/Lab/Conv1/QueueDepth"
+S = "/dev/twin/Lab/Conv1/TargetSpeedPct"
+
+
+def sig(path, value):
+    return {"path": path, "signal": path.rsplit("/", 1)[-1], "value": value}
+
+
+class FakeTarget:
+    """Stand-in for qpp_adaptor: records every call so tests can prove nothing was forwarded."""
+
+    def __init__(self, mode="OBSERVE", signals=None, up=True):
+        self.mode, self.up = mode, up
+        self.signals = signals if signals is not None else [sig(Q, "4"), sig(S, "30")]
+        self.gets, self.posts = [], []
+
+    def get(self, endpoint, timeout=2.0):
+        self.gets.append(endpoint)
+        if not self.up:
+            raise httpx.ConnectError("down")
+        if endpoint == "health":
+            return {"status": "ok", "access_mode": self.mode}
+        if endpoint == "signals":
+            return {"mount": "/dev/twin", "access_mode": self.mode, "signals": self.signals}
+        request = httpx.Request("GET", "http://x/api/" + endpoint)
+        raise httpx.HTTPStatusError("503", request=request, response=httpx.Response(503, request=request))
+
+    def post(self, endpoint, payload, timeout=3.0):
+        self.posts.append((endpoint, payload))
+        return 200, {"ok": True}
+
+
+@pytest.fixture()
+def env(runtime, monkeypatch):
+    monkeypatch.delenv("QNX2STUDIO_ACCESS_MODE", raising=False)
+    client = make_client()
+    from app import observe
+    pid = client.post("/api/projects", json={"display_name": "Obs"}).json()["project_id"]
+
+    def attach(target):
+        monkeypatch.setattr(observe, "adaptor_get", target.get)
+        monkeypatch.setattr(observe, "adaptor_post", target.post)
+        return target
+
+    return client, pid, attach
+
+
+def test_v07_observe_without_controller(env):
+    client, pid, attach = env
+    target = attach(FakeTarget())
+    r = client.get("/api/observe/conv1", params={"project_id": pid, "target": "LIVE_QNX"})
+    assert r.status_code == 200
+    body = r.json()
+    assert body["controller_status"] == "NOT_QUERIED"
+    assert body["signals"]["queue_depth"]["value"] == 4 and body["signals"]["target_speed_pct"]["value"] == 30
+    assert body["access_mode"] == {"host": "OBSERVE", "target": "OBSERVE"}
+    text = json.dumps(body)
+    assert "TRIP" not in text and "RESET" not in text
+    assert "status" not in target.gets  # /api/status is never queried in OBSERVE
+    assert body["run_attribution"]["status"] == "OBSERVED_ONLY"
+    assert client.get("/api/demo/status").status_code == 409
+    assert "status" not in target.gets
+
+
+def test_v08_host_blocks_changes_before_target(env):
+    client, pid, attach = env
+    target = attach(FakeTarget())
+    calls = [
+        ("/api/control", {"device_path": "/dev/twin/Plant/Workcell01/CB1", "value": "RUN"}),
+        ("/api/control", {"device_path": "/dev/twin/Plant/Workcell01/CB1", "value": "RUN", "expect_blocked": True}),
+        ("/api/fault", {"action": "BREACH"}), ("/api/fault", {"action": "RESET"}),
+        ("/api/stress", {"enabled": True}), ("/api/stress", {"enabled": False}),
+        ("/api/control", {"garbage": 1}),  # malformed bodies are refused by the guard first
+    ]
+    for path, body in calls:
+        r = client.post(path, json=body)
+        assert r.status_code == 409 and r.json()["reason"] == "READ_ONLY_OBSERVE_MODE", (path, body, r.text)
+    assert target.posts == [] and target.gets == []  # not even a health probe
+
+
+def test_v08_mode_mismatch_and_forwarding(env, monkeypatch):
+    client, pid, attach = env
+    monkeypatch.setenv("QNX2STUDIO_ACCESS_MODE", "CONTROL")
+    observe_target = attach(FakeTarget(mode="OBSERVE"))
+    r = client.post("/api/stress", json={"enabled": True})
+    assert r.status_code == 409 and r.json()["reason"] == "ACCESS_MODE_MISMATCH"
+    assert r.json()["host_mode"] == "CONTROL" and r.json()["target_mode"] == "OBSERVE"
+    assert observe_target.posts == []
+
+    down = attach(FakeTarget(up=False))
+    r = client.post("/api/fault", json={"action": "BREACH"})
+    assert r.status_code == 409 and r.json()["target_mode"] == "UNKNOWN" and down.posts == []
+
+    ok = attach(FakeTarget(mode="CONTROL"))
+    r = client.post("/api/control", json={"device_path": "/dev/twin/Plant/Workcell01/CB1", "value": "STOP"})
+    assert r.status_code == 200
+    assert ok.posts == [("control", {"path": "/dev/twin/Plant/Workcell01/CB1", "value": "STOP"})]
+    assert client.post("/api/control", json={"device_path": "../x", "value": "STOP"}).status_code == 422
+    assert client.post("/api/control", json={"device_path": "/dev/twin/A", "value": "OFF"}).status_code == 422
+
+
+def test_status_503_never_changes_mode(env, monkeypatch):
+    client, pid, attach = env
+    monkeypatch.setenv("QNX2STUDIO_ACCESS_MODE", "CONTROL")
+    attach(FakeTarget(mode="CONTROL"))  # /api/status answers 503 in the fake
+    assert client.get("/api/demo/status").status_code == 503
+    assert client.get("/api/mode").json() == {"host_mode": "CONTROL", "live_target_mode": "CONTROL"}
+    monkeypatch.setenv("QNX2STUDIO_ACCESS_MODE", "bogus")
+    assert client.get("/api/mode").json()["host_mode"] == "OBSERVE"  # unknown value fails closed
+
+
+def test_signal_states_and_no_substitution(env):
+    client, pid, attach = env
+    target = attach(FakeTarget(signals=[sig(Q, ""), sig("/dev/twin/Lab/Conv1/BeltSpeed", "7")]))
+    body = client.get("/api/observe/conv1", params={"project_id": pid, "target": "LIVE_QNX"}).json()
+    assert body["signals"]["queue_depth"]["state"] == "UNPUBLISHED"
+    assert body["signals"]["target_speed_pct"]["state"] == "MISSING"  # BeltSpeed is never used instead
+    assert body["signals"]["target_speed_pct"]["value"] is None
+    target.signals = [sig(Q, "0"), sig(S, "0")]
+    body = client.get("/api/observe/conv1", params={"project_id": pid, "target": "LIVE_QNX"}).json()
+    assert body["signals"]["queue_depth"] == {"state": "VALID", "raw": "0", "value": 0, "path": Q}
+    assert body["signals"]["target_speed_pct"]["value"] == 0
+    target.signals = [sig(Q, "x7"), sig(S, "30")]
+    assert client.get("/api/observe/conv1", params={"project_id": pid, "target": "LIVE_QNX"}).json()[
+        "signals"]["queue_depth"]["state"] == "ERROR"
+
+
+def test_disconnect_keeps_past_separate_from_present(env):
+    client, pid, attach = env
+    target = attach(FakeTarget())
+    first = client.get("/api/observe/conv1", params={"project_id": pid, "target": "LIVE_QNX"}).json()
+    target.up = False
+    body = client.get("/api/observe/conv1", params={"project_id": pid, "target": "LIVE_QNX"}).json()
+    sp = body["signals"]["target_speed_pct"]
+    assert body["connection"] == "DISCONNECTED" and sp["state"] == "STALE" and sp["value"] is None
+    assert sp["last_observed_raw"] == "30" and sp["last_observed_at"] == first["observed_at"]
+    assert body["run_attribution"]["status"] == "DISCONNECTED"
+    target.up = True
+    assert client.get("/api/observe/conv1", params={"project_id": pid, "target": "LIVE_QNX"}).json()["connection"] == "CONNECTED"
+
+
+def test_mock_observation_and_unknown_target(env):
+    client, pid, attach = env
+    body = client.get("/api/observe/conv1", params={"project_id": pid, "target": "MOCK_QNX"}).json()
+    assert body["signals"]["queue_depth"]["state"] == "UNPUBLISHED" and body["access_mode"]["target"] == "OBSERVE"
+    assert client.get("/api/observe/conv1", params={"project_id": pid, "target": "X"}).status_code == 400
+    assert client.get("/api/observe/conv1", params={"project_id": "nope-00000000"}).status_code == 404
