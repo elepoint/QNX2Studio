@@ -1,0 +1,26 @@
+{
+  "template_id": "conveyor_conv1",
+  "version": "1.0.0",
+  "title": "Conveyor Conv1 - first control app",
+  "editable_file": "src/control.c",
+  "function": "choose_speed_pct",
+  "files": ["src/control.c", "src/main.c", "Makefile", "lab_catalog.json"],
+  "signals": [
+    {
+      "role": "input",
+      "path": "/dev/twin/Lab/Conv1/QueueDepth",
+      "datatype": "uint32",
+      "unit": "items",
+      "range": [0, 20],
+      "writer": "lab_input tool"
+    },
+    {
+      "role": "output",
+      "path": "/dev/twin/Lab/Conv1/TargetSpeedPct",
+      "datatype": "uint32",
+      "unit": "percent",
+      "range": [0, 100],
+      "writer": "learner QNX app"
+    }
+  ]
+}

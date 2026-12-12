@@ -1,0 +1,26 @@
+{
+  "Lab": {
+    "type": "branch",
+    "description": "QNX2Studio lab configuration",
+    "children": {
+      "Conv1": {
+        "type": "branch",
+        "description": "Lab conveyor Conv1",
+        "children": {
+          "QueueDepth": {
+            "type": "sensor",
+            "datatype": "uint32",
+            "unit": "items",
+            "description": "Items waiting in front of Conv1 (0..20), published by the lab input tool"
+          },
+          "TargetSpeedPct": {
+            "type": "sensor",
+            "datatype": "uint32",
+            "unit": "percent",
+            "description": "Requested belt speed in percent of maximum (0..100), published by the learner app"
+          }
+        }
+      }
+    }
+  }
+}

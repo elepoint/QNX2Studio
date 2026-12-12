@@ -1,2 +1,6 @@
 # Preserve exact bytes of DXF drawings across OS checkouts for SHA-256 verification.
 *.dxf -text
+
+* text=auto eol=lf
+*.bat text eol=crlf
+*.ps1 text eol=crlf
