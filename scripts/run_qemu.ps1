@@ -19,7 +19,7 @@ $qemuCandidates = @(@(
 ) | Where-Object { $_ -and (Test-Path $_) })
 
 if (-not $qemuCandidates -or $qemuCandidates.Count -eq 0) {
-    throw "qemu-system-x86_64.exe not found. Install QEMU, add it to PATH, or set QEMU_BIN (run scripts\phase0_check.ps1)."
+    throw "qemu-system-x86_64.exe not found. Install QEMU, add it to PATH, or set QEMU_BIN."
 }
 $qemuExe = $qemuCandidates[0]
 

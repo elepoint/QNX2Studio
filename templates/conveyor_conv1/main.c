@@ -81,7 +81,11 @@ int main(int argc, char **argv)
 {
     const char *in_path = DEFAULT_IN;
     const char *out_path = DEFAULT_OUT;
-    for (int i = 1; i + 1 < argc; i += 2) {
+    if ((argc - 1) % 2 != 0) {
+        fprintf(stderr, "usage: app --run-id ID --build-id ID [--in PATH --out PATH]\n");
+        return 64;
+    }
+    for (int i = 1; i < argc; i += 2) {
         if (strcmp(argv[i], "--run-id") == 0) run_id = argv[i + 1];
         else if (strcmp(argv[i], "--build-id") == 0) build_id = argv[i + 1];
         else if (strcmp(argv[i], "--in") == 0) in_path = argv[i + 1];

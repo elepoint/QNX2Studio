@@ -82,8 +82,8 @@ def read_mock_signals(project_dir: Path) -> dict:
 
 OBSERVE, CONTROL = "OBSERVE", "CONTROL"
 _last_good: dict = {}
-_conn_state: dict = {}
-_reconnected_at: dict = {}
+# Last run id seen while the link was down; that run can never confirm a value after reconnecting.
+_unverified_run: dict = {}
 
 
 def host_mode() -> str:
@@ -125,33 +125,34 @@ def observe_conv1(project_id: str, target: str) -> dict:
     reading = read_live_signals() if target == LIVE else read_mock_signals(root)
     keys = ("queue_depth", "target_speed_pct")
     memo_key = (project_id, target)
+    runs = [r for r in projects.list_runs(project_id) if r["target"] == target]
+    latest = runs[-1] if runs else None
     if reading["connection"] == "CONNECTED":
-        if _conn_state.get(memo_key) == "DISCONNECTED":
-            _reconnected_at[memo_key] = reading["observed_at"]
-        _conn_state[memo_key] = "CONNECTED"
+        if memo_key in _unverified_run and (latest is None or latest["run_id"] != _unverified_run[memo_key]):
+            del _unverified_run[memo_key]  # a newer run exists, so the old doubt no longer applies to it
         _last_good[memo_key] = {"observed_at": reading["observed_at"], **{k: reading[k] for k in keys}}
         signals = {k: reading[k] for k in keys}
         last = None
     else:
-        _conn_state[memo_key] = "DISCONNECTED"
+        if latest is not None:
+            _unverified_run[memo_key] = latest["run_id"]
         last = _last_good.get(memo_key)
         # Disconnected: the live value is cleared, the last good observation stays labelled as past.
         signals = {k: dict(reading[k], state="STALE" if last else "ERROR",
                            last_observed_raw=last[k]["raw"] if last else None,
                            last_observed_at=last["observed_at"] if last else None) for k in keys}
-    runs = [r for r in projects.list_runs(project_id) if r["target"] == target]
-    latest = runs[-1] if runs else None
     current_sha = projects.read_source(project_id)["sha256"]
     speed = signals["target_speed_pct"]
     if reading["connection"] != "CONNECTED":
         attribution = {"status": "DISCONNECTED", "run_id": None}
     elif speed["state"] != "VALID":
         attribution = {"status": "WAITING", "run_id": None}
-    elif latest and latest.get("finished_at", "") < _reconnected_at.get(memo_key, ""):
-        # The link came back after the last run finished: a leftover value is not a new result.
+    elif latest and _unverified_run.get(memo_key) == latest["run_id"]:
+        # The link came back and no newer run exists: a leftover value is not a new result.
         attribution = {"status": "RECONNECTED_UNVERIFIED", "run_id": None}
     elif latest and latest.get("value_attributed_to_run") and latest["decision"]["target_speed_pct"] == speed["value"] \
-            and latest["input"]["queue_depth"] in (None, signals["queue_depth"]["value"]):
+            and latest["input"]["queue_depth"] is not None \
+            and latest["input"]["queue_depth"] == signals["queue_depth"]["value"]:
         attribution = {"status": "RUN_CONFIRMED", "run_id": latest["run_id"], "build_id": latest["build_id"]}
     else:
         attribution = {"status": "OBSERVED_ONLY", "run_id": None}  # "Observed value - run unconfirmed"

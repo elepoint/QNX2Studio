@@ -112,8 +112,9 @@ export default function App() {
 
   async function loadProject(id) {
     const [p, s] = await Promise.all([api(`/projects/${id}`), api(`/projects/${id}/source`)]);
-    setProject(p); setSource(s); setText(s.content); setConflict(null); setMessage(null); setEvidence(null);
+    setProject(p); setRuns(p.runs ?? []); setSource(s); setText(s.content); setConflict(null); setMessage(null); setEvidence(null);
     setView("work");
+    if (id === projectId) refreshObservation();
   }
 
   function leaveGuard(action) {

@@ -170,3 +170,52 @@ def test_busy_and_target_validation(runtime):
         assert run(client, pid, 4).status_code == 409
     finally:
         runner._busy.release()
+
+
+def test_f4_unpublished_run_records_what_the_app_read_and_stays_checkable(runtime):
+    client = make_client()
+    pid = new_project(client)
+    write_source(client, pid, SRC_A)
+    build(client, pid)
+    from app import observe, projects
+    io = observe.mock_io_dir(projects.project_dir(pid))
+    (io / "queue_depth.txt").write_text("4\n", encoding="ascii")  # published by someone else
+    rec = client.post(f"/api/projects/{pid}/run", json={"target": MOCK, "publish_input": False}).json()
+    assert rec["status"] == "ok" and rec["input_published"] is False
+    assert rec["input"]["queue_depth"] == 4 and rec["value_attributed_to_run"] is True
+
+    def attribution():
+        r = client.get("/api/observe/conv1", params={"project_id": pid, "target": MOCK}).json()
+        return r["run_attribution"]["status"]
+
+    assert attribution() == "RUN_CONFIRMED"
+    (io / "queue_depth.txt").write_text("7\n", encoding="ascii")  # changed after the run
+    assert attribution() == "OBSERVED_ONLY"
+
+
+def test_f4_evidence_argv_hides_host_account_paths(runtime):
+    from pathlib import Path
+    from app import runner
+    home = Path.home()
+    argv = [str(home / "qnx800" / "host" / "qcc.exe"), "-Vgcc_ntox86_64", "main.c", "-o", "conv1_app"]
+    assert runner._redact(argv) == ["qcc.exe", "-Vgcc_ntox86_64", "main.c", "-o", "conv1_app"]
+    scp = [r"C:\Program Files\PuTTY\pscp.exe", "-batch", "-hostkey", "SHA256:abc/def=", "-pw", "secret",
+           r"G:\QNX2Studio\.runtime\projects\p\builds\build-001\conv1_app", "qnxuser@127.0.0.1:/tmp/qnx2studio/p/build-001/conv1_app"]
+    out = runner._redact(scp)
+    assert out == ["pscp.exe", "-batch", "-hostkey", "SHA256:abc/def=", "-pw", "****", "conv1_app",
+                   "qnxuser@127.0.0.1:/tmp/qnx2studio/p/build-001/conv1_app"]
+    assert runner._redact(["plink", "-batch", "x@y", "chmod +x /tmp/a && ls -l /tmp/a"])[3] == "chmod +x /tmp/a && ls -l /tmp/a"
+    assert runner._redact(["app", "--in", str(home / "x" / "queue_depth.txt")]) == ["app", "--in", "queue_depth.txt"]
+
+
+def test_f3_app_rejects_an_unpaired_argument(runtime):
+    import subprocess
+    from app import projects
+    client = make_client()
+    pid = new_project(client)
+    write_source(client, pid, SRC_A)
+    folder = projects.project_dir(pid) / "builds" / build(client, pid)["build_id"]
+    exe = next(folder.glob("conv1_app_mock*"))
+    base = ["--run-id", "run-001", "--build-id", "build-001"]
+    for extra in (["--extra"], ["--out"], ["--in", "x", "--out"]):
+        assert subprocess.run([str(exe), *base, *extra], capture_output=True, timeout=10).returncode == 64

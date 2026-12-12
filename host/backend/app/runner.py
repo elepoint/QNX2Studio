@@ -76,10 +76,18 @@ def _which(name: str, env: dict | None = None) -> str:
     return shutil.which(name, path=path) or name
 
 
+def _mask_arg(index: int, item: str) -> str:
+    """Keep host account paths out of stored evidence: local files and programs show only their file name."""
+    if re.match(r"^[A-Za-z]:[\\/]", item) or item.startswith("\\\\") or (index == 0 and ("/" in item or "\\" in item)) \
+            or item.startswith((str(Path.home()), str(projects.runtime_dir()))):
+        return Path(item.replace("\\", "/")).name
+    return item
+
+
 def _redact(argv: list[str]) -> list[str]:
     out, skip = [], False
-    for item in argv:
-        out.append("****" if skip else item)
+    for index, item in enumerate(argv):
+        out.append("****" if skip else _mask_arg(index, item))
         skip = item == "-pw"
     return out
 
@@ -278,7 +286,6 @@ def run(project_id: str, target: str, build_id: str | None = None, publish_input
         argv = [str(folder / "builds" / build_id / ("conv1_app_mock.exe" if os.name == "nt" else "conv1_app_mock"))]
         argv += app_args + ["--in", str(io / "queue_depth.txt"), "--out", _out_path or str(io / "target_speed_pct.txt")]
         step = _exec("run_app", argv, timeout=30)
-        step["argv"] = [Path(a).name if os.sep in a else a for a in step["argv"]]  # keep local paths out of records
     record["commands"].append(step)
     record["exit_code"] = step["exit_code"]
     app = None
@@ -292,6 +299,9 @@ def run(project_id: str, target: str, build_id: str | None = None, publish_input
     reader = (lambda: observe.read_live_signals()) if target == LIVE else (lambda: observe.read_mock_signals(folder))
     if not isinstance(app, dict):
         return _finish(record, folder, reader, "failed", "run_app", "APP_OUTPUT_INVALID" if step["ok"] else "APP_START_FAILED")
+    depth = app.get("input_queue_depth")
+    if record["input"]["queue_depth"] is None and isinstance(depth, int) and not isinstance(depth, bool):
+        record["input"]["queue_depth"] = depth  # what the app really read when this run published nothing
     record["write_ok"] = bool(app.get("write_ok"))
     record["decision"]["target_speed_pct"] = app.get("decision_target_speed_pct")
     if app.get("ok") is True and step["exit_code"] == 0:

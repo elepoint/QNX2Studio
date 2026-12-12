@@ -44,12 +44,12 @@ def build_context(project_id: str, target: str, run_id: str | None) -> tuple[dic
     if target not in TARGETS:
         raise ProjectError(400, "INVALID_TARGET")
     run = projects.get_run(project_id, run_id) if run_id else None
-    if run is None:
-        runs = [r for r in projects.list_runs(project_id) if r["target"] == target]
-        run = runs[-1] if runs else None
     if run is not None and run["target"] != target:
         raise ProjectError(400, "RUN_TARGET_MISMATCH")
     obs = observe_conv1(project_id, target)
+    attr = obs["run_attribution"]
+    if run is None and attr["status"] == "RUN_CONFIRMED":  # no explicit run: only a confirmed one may speak
+        run = projects.get_run(project_id, attr["run_id"])
     unit = {"queue_depth": "items", "target_speed_pct": "percent"}
     context = {
         "project_id": project_id, "device_id": "Conv1", "target": target,

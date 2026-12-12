@@ -165,3 +165,67 @@ def test_compare_refuses_live_with_mock_and_validates(runtime):
     assert r.status_code == 400 and r.json()["reason"] == "CANNOT_MIX_LIVE_AND_MOCK_RUNS"
     assert client.get(f"/api/projects/{lab.pid}/compare", params={"run_a": "run-001", "run_b": "../x"}).status_code == 400
     assert client.get(f"/api/projects/{lab.pid}/explain", params={"target": LIVE, "run_id": mock_run["run_id"]}).status_code == 400
+
+
+class FakeLive:
+    """Mutable stand-in for the LIVE_QNX adaptor signals."""
+
+    def __init__(self):
+        self.up, self.q, self.s = True, "4", "30"
+
+    def get(self, endpoint, timeout=2.0):
+        import httpx
+        from app import observe
+        if not self.up:
+            raise httpx.ConnectError("down")
+        return {"access_mode": "OBSERVE", "signals": [{"path": observe.QUEUE_PATH, "value": self.q},
+                                                      {"path": observe.SPEED_PATH, "value": self.s}]}
+
+
+def live_lab(client, monkeypatch):
+    """A project that already has a past LIVE_QNX run; returns (lab, fake target, add_live_run)."""
+    from app import observe, projects
+    fake = FakeLive()
+    monkeypatch.setattr(observe, "adaptor_get", fake.get)
+    lab = Lab(client)
+    template = lab.run(4, lab.build(src(5)))
+
+    def add_live_run():
+        run_id = f"run-{len(projects.list_runs(lab.pid)) + 1:03d}"
+        projects.save_run(lab.pid, {**template, "run_id": run_id, "target": LIVE, "input": {"queue_depth": 4},
+                                    "decision": {"target_speed_pct": 30}, "value_attributed_to_run": True})
+        return run_id
+
+    return lab, fake, add_live_run
+
+
+def attribution(client, pid):
+    return client.get("/api/observe/conv1", params={"project_id": pid, "target": LIVE}).json()["run_attribution"]["status"]
+
+
+def test_f1_default_run_needs_confirmed_attribution(runtime, monkeypatch):
+    client = make_client()
+    lab, live, add = live_lab(client, monkeypatch)
+    first = add()
+
+    def unconfirmed(status):
+        assert attribution(client, lab.pid) == status
+        body = lab.explain(target=LIVE)
+        assert body["mode"] == "OBSERVED_ONLY" and body["run_id"] is None
+
+    assert attribution(client, lab.pid) == "RUN_CONFIRMED"
+    assert lab.explain(target=LIVE)["run_id"] == first
+    live.up = False
+    unconfirmed("DISCONNECTED")
+    live.up = True
+    unconfirmed("RECONNECTED_UNVERIFIED")
+    assert lab.explain(first, target=LIVE)["mode"] == "RUN_EVIDENCE"  # an explicit choice is still honoured
+    second = add()
+    assert lab.explain(target=LIVE)["run_id"] == second
+    live.s = "99"
+    unconfirmed("OBSERVED_ONLY")
+    live.s, live.q = "30", "7"
+    unconfirmed("OBSERVED_ONLY")
+    live.q, live.s = "4", ""
+    unconfirmed("WAITING")
+    assert lab.explain(second, target=LIVE)["run_id"] == second

@@ -262,3 +262,38 @@ def test_context_preview_lists_what_is_sent_and_excludes_paths(env):
     ask(client, lab.pid, run_id=run["run_id"])
     payload = json.dumps(fake.calls[-1][2])
     assert "\\\\" not in evidence(fake.calls[-1])["project_id"] and str(Path.home()) not in payload and KEY not in payload
+
+
+def test_f1_tutor_default_run_needs_confirmed_attribution(env, monkeypatch):
+    from test_c4_explain import attribution, live_lab
+    client, fake, _ = env
+    lab, live, add = live_lab(client, monkeypatch)
+    first = add()
+    consent(client, lab.pid)
+    client.put("/api/secrets/tutor", json={"provider": "openai", "key": KEY})
+
+    def selected(status):
+        assert attribution(client, lab.pid) == status
+        assert ask(client, lab.pid, target=LIVE).status_code == 200
+        return evidence(fake.calls[-1])
+
+    ev = selected("RUN_CONFIRMED")
+    assert ev["selected_run_id"] == first and "boost_at = 5u" in ev["function_that_ran"]
+
+    def assert_unconfirmed(status):
+        ev = selected(status)
+        assert ev["selected_run_id"] is None and ev["selected_build_id"] is None
+        assert "run" not in ev and "unconfirmed" in ev["note"]
+
+    live.up = False
+    assert_unconfirmed("DISCONNECTED")
+    live.up = True
+    assert_unconfirmed("RECONNECTED_UNVERIFIED")
+    assert ask(client, lab.pid, target=LIVE, run_id=first).status_code == 200
+    assert evidence(fake.calls[-1])["selected_run_id"] == first  # an explicit choice is still honoured
+    second = add()
+    assert selected("RUN_CONFIRMED")["selected_run_id"] == second
+    live.s = "99"
+    assert_unconfirmed("OBSERVED_ONLY")
+    live.s = ""
+    assert_unconfirmed("WAITING")

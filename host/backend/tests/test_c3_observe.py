@@ -154,26 +154,29 @@ def test_mock_observation_and_unknown_target(env):
     assert client.get("/api/observe/conv1", params={"project_id": "nope-00000000"}).status_code == 404
 
 
-def test_reconnect_does_not_confirm_old_run(env):
+def test_reconnect_does_not_confirm_old_run(env, monkeypatch):
     client, pid, attach = env
+    import time
     from app import projects
+    monkeypatch.setattr(time, "strftime", lambda *_a: "2026-12-12T18:00:00+0900")  # one single second for everything
     target = attach(FakeTarget())
     source_sha = projects.read_source(pid)["sha256"]
 
-    def fake_run(run_id, finished):
+    def fake_run(run_id):
         projects.save_run(pid, {
             "run_id": run_id, "project_id": pid, "build_id": "build-001", "target": "LIVE_QNX",
             "input": {"queue_depth": 4}, "decision": {"target_speed_pct": 30}, "write_ok": True,
-            "value_attributed_to_run": True, "source_sha256": source_sha, "finished_at": finished, "status": "ok"})
+            "value_attributed_to_run": True, "source_sha256": source_sha, "finished_at": time.strftime("%Y"), "status": "ok"})
 
     def attribution():
         return client.get("/api/observe/conv1", params={"project_id": pid, "target": "LIVE_QNX"}).json()["run_attribution"]
 
-    fake_run("run-001", "2000-01-01T00:00:00+0900")
+    fake_run("run-001")
     assert attribution()["status"] == "RUN_CONFIRMED"
     target.up = False
     assert attribution()["status"] == "DISCONNECTED"
     target.up = True
     assert attribution()["status"] == "RECONNECTED_UNVERIFIED"  # leftover value is not a new result
-    fake_run("run-002", "2999-01-01T00:00:00+0900")
+    assert attribution()["status"] == "RECONNECTED_UNVERIFIED"  # and polling again does not change that
+    fake_run("run-002")  # same second as the disconnect and the reconnect
     assert attribution() == {"status": "RUN_CONFIRMED", "run_id": "run-002", "build_id": "build-001"}

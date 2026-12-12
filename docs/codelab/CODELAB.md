@@ -209,7 +209,11 @@ The lab runs without any safety controller. Reading is allowed; changing the tar
 Three layers refuse changes: the UI has no control buttons; the host API answers 409 READ_ONLY_OBSERVE_MODE before contacting the target; the target adaptor answers 409 before any handler runs. You can try it yourself (LIVE_QNX):
 
 ```powershell
-Invoke-WebRequest -Method Post -ContentType application/json -Body '{"action":"BREACH"}' http://127.0.0.1:1502/api/fault -SkipHttpErrorCheck
+try {
+    Invoke-WebRequest -UseBasicParsing -Method Post -ContentType application/json -Body '{"action":"BREACH"}' http://127.0.0.1:1502/api/fault
+} catch {
+    "HTTP $([int]$_.Exception.Response.StatusCode) $($_.ErrorDetails.Message)"
+}
 ```
 
 > **Verified output.** HTTP 409 {"ok":false,"reason":"READ_ONLY_OBSERVE_MODE","access_mode":"OBSERVE"}. The guest's process list and both signal files were identical before and after all blocked requests. This claim covers the observation interface, not operating-system write permissions on QPP files.

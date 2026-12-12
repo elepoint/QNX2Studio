@@ -38,18 +38,16 @@ def literals_in(function_text: str) -> dict:
     return {"all": numbers, "queue_range": [n for n in numbers if 1 <= n <= 20]}
 
 
-def _latest_run(project_id: str, target: str) -> dict | None:
-    runs = [r for r in projects.list_runs(project_id) if r["target"] == target]
-    return runs[-1] if runs else None
-
-
 def explain(project_id: str, target: str, run_id: str | None = None) -> dict:
     if target not in observe.TARGETS:
         raise ProjectError(400, "INVALID_TARGET")
-    run = projects.get_run(project_id, run_id) if run_id else _latest_run(project_id, target)
+    run = projects.get_run(project_id, run_id) if run_id else None
     if run is not None and run["target"] != target:
         raise ProjectError(400, "RUN_TARGET_MISMATCH", run_target=run["target"], target=target)
     current = observe.observe_conv1(project_id, target)
+    attr = current["run_attribution"]
+    if run is None and attr["status"] == "RUN_CONFIRMED":  # no explicit run: only a confirmed one may speak
+        run = projects.get_run(project_id, attr["run_id"])
     editor_sha = projects.read_source(project_id)["sha256"]
     sig = current["signals"]
 
