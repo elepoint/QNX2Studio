@@ -1,0 +1,43 @@
+# Local Reference, Runtime Vault & Secrets (Never commit)
+.ref/
+.runtime/
+handoff/
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.secret
+
+# QNX Build Artifacts, External QPP & Local QEMU VM Image
+qnx/build/
+.qemu/
+.qpp/
+*.o
+*.elf
+*.ifs
+*.bin
+
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+.pytest_cache/
+
+# Node / Frontend
+node_modules/
+dist/
+build/
+.vite/
+
+# Legacy / Local Data & Logs
+host/backend/data/
+*.log
+
+# OS / Editor
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
