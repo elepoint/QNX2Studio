@@ -1,0 +1,157 @@
+{
+  "Plant": {
+    "type": "branch",
+    "description": "Industrial 2D CAD digital twin plant",
+    "children": {
+      "Workcell01": {
+        "type": "branch",
+        "description": "Robotic workcell safety zone A",
+        "children": {
+          "CB1": {
+            "type": "branch",
+            "description": "Main Circuit Breaker CB1 supplying robotic workcell power",
+            "children": {
+              "State": {
+                "type": "actuator",
+                "datatype": "string",
+                "default": "RUN",
+                "description": "Main circuit breaker operating state (RUN, STOP, TRIP)"
+              },
+              "DeviceType": {
+                "type": "attribute",
+                "datatype": "string",
+                "default": "breaker",
+                "description": "Device category for CAD digital twin overlay"
+              },
+              "InterlockGroup": {
+                "type": "attribute",
+                "datatype": "string",
+                "default": "zone_a",
+                "description": "Safety interlock zone identifier"
+              },
+              "Current": {
+                "type": "sensor",
+                "datatype": "float",
+                "unit": "A",
+                "description": "Main circuit breaker feeder current in amperes"
+              }
+            }
+          },
+          "Robot1": {
+            "type": "branch",
+            "description": "6-Axis Industrial Robot Arm 1 in Workcell 01",
+            "children": {
+              "State": {
+                "type": "actuator",
+                "datatype": "string",
+                "default": "RUN",
+                "description": "6-axis robot arm motion state (RUN, STOP, TRIP)"
+              },
+              "DeviceType": {
+                "type": "attribute",
+                "datatype": "string",
+                "default": "robot",
+                "description": "Device category for CAD digital twin overlay"
+              },
+              "InterlockGroup": {
+                "type": "attribute",
+                "datatype": "string",
+                "default": "zone_a",
+                "description": "Safety interlock zone identifier"
+              },
+              "SpeedPct": {
+                "type": "sensor",
+                "datatype": "float",
+                "unit": "percent",
+                "description": "Robot arm operating speed percentage"
+              }
+            }
+          },
+          "Conv1": {
+            "type": "branch",
+            "description": "Workcell Part Transfer Conveyor Belt 1",
+            "children": {
+              "State": {
+                "type": "actuator",
+                "datatype": "string",
+                "default": "RUN",
+                "description": "Conveyor belt drive state (RUN, STOP, TRIP)"
+              },
+              "DeviceType": {
+                "type": "attribute",
+                "datatype": "string",
+                "default": "conveyor",
+                "description": "Device category for CAD digital twin overlay"
+              },
+              "InterlockGroup": {
+                "type": "attribute",
+                "datatype": "string",
+                "default": "zone_a",
+                "description": "Safety interlock zone identifier"
+              },
+              "BeltSpeed": {
+                "type": "sensor",
+                "datatype": "float",
+                "unit": "m/s",
+                "description": "Conveyor belt linear speed in meters per second"
+              }
+            }
+          },
+          "LC1": {
+            "type": "branch",
+            "description": "Zone A Optical Safety Light Curtain LC1",
+            "children": {
+              "State": {
+                "type": "actuator",
+                "datatype": "string",
+                "default": "RUN",
+                "description": "Safety light curtain channel state (RUN, STOP, TRIP)"
+              },
+              "DeviceType": {
+                "type": "attribute",
+                "datatype": "string",
+                "default": "sensor",
+                "description": "Device category for CAD digital twin overlay"
+              },
+              "InterlockGroup": {
+                "type": "attribute",
+                "datatype": "string",
+                "default": "zone_a",
+                "description": "Safety interlock zone identifier"
+              },
+              "BeamBlocked": {
+                "type": "sensor",
+                "datatype": "boolean",
+                "description": "True when optical safety light curtain beam is interrupted"
+              }
+            }
+          },
+          "EStop1": {
+            "type": "branch",
+            "description": "Zone A Emergency Stop Station EStop1",
+            "children": {
+              "State": {
+                "type": "actuator",
+                "datatype": "string",
+                "default": "RUN",
+                "description": "Emergency stop circuit latch state (RUN, STOP, TRIP)"
+              },
+              "DeviceType": {
+                "type": "attribute",
+                "datatype": "string",
+                "default": "estop",
+                "description": "Device category for CAD digital twin overlay"
+              },
+              "InterlockGroup": {
+                "type": "attribute",
+                "datatype": "string",
+                "default": "zone_a",
+                "description": "Safety interlock zone identifier"
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}
