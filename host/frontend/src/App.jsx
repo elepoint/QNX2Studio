@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import DrawingCanvas from "./DrawingCanvas.jsx";
+import TutorPanel from "./TutorPanel.jsx";
 import {
   TARGETS, accessBadge, describeObservation, diffKinds, formatValue, locateFunction,
   makeGate, parseQueue, runsForTarget, saveStateLabel,
@@ -316,6 +317,9 @@ export default function App() {
             <h2>Explanation <small>no API key needed</small></h2>
             {explanation ? <Explanation data={explanation} /> : <p>Loading</p>}
           </section>
+
+          <TutorPanel projectId={projectId} target={target} runId={selectedRun} consent={project.tutor_consent}
+            onConsentChange={(enabled) => setProject((p) => ({ ...p, tutor_consent: enabled }))} />
 
           <section className="panel history">
             <h2>Runs on {target}</h2>

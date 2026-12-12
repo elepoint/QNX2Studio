@@ -3,11 +3,11 @@ from __future__ import annotations
 
 from typing import Literal
 
-from fastapi import Depends, FastAPI
+from fastapi import Depends, FastAPI, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field, StrictBool, StrictInt
 
-from . import cad_dxf, explain, observe, projects, runner
+from . import cad_dxf, explain, observe, projects, runner, secrets_store, tutor
 
 app = FastAPI(title="QNX2Studio", version="0.1.0")
 
@@ -198,3 +198,66 @@ def explain_run(project_id: str, target: str = observe.LIVE, run_id: str | None 
 @app.get("/api/projects/{project_id}/compare")
 def compare_runs(project_id: str, run_a: str, run_b: str) -> dict:
     return explain.compare(project_id, run_a, run_b)
+
+
+# ---- tutor (read only) and local keys ----------------------------------------------------
+
+class KeyRequest(BaseModel):
+    provider: str
+    key: str
+
+
+class ConsentRequest(BaseModel):
+    enabled: StrictBool
+
+
+class ChatRequest(BaseModel):
+    provider: str
+    model: str | None = None
+    target: str
+    run_id: str | None = None
+    question: str = Field(max_length=4000)
+
+
+def loopback(request: Request) -> None:
+    secrets_store.require_loopback(request)
+
+
+@app.get("/api/secrets/tutor", dependencies=[Depends(loopback)])
+def tutor_keys() -> dict:
+    return secrets_store.status()
+
+
+@app.put("/api/secrets/tutor", dependencies=[Depends(loopback)])
+def tutor_save_key(req: KeyRequest) -> dict:
+    secrets_store.save_key(req.provider, req.key)
+    return secrets_store.status()
+
+
+@app.delete("/api/secrets/tutor/{provider}", dependencies=[Depends(loopback)])
+def tutor_delete_key(provider: str) -> dict:
+    secrets_store.delete_key(provider)
+    return secrets_store.status()
+
+
+@app.put("/api/projects/{project_id}/tutor/consent")
+def tutor_consent(project_id: str, req: ConsentRequest) -> dict:
+    meta = projects.update_meta(project_id, tutor_consent=req.enabled)
+    return {"project_id": project_id, "tutor_consent": meta["tutor_consent"]}
+
+
+@app.get("/api/projects/{project_id}/tutor/thread")
+def tutor_thread(project_id: str, target: str) -> dict:
+    return tutor.thread(project_id, target)
+
+
+@app.get("/api/projects/{project_id}/tutor/context")
+def tutor_context(project_id: str, target: str, run_id: str | None = None) -> dict:
+    """What would be sent, without sending anything."""
+    _context, summary = tutor.build_context(project_id, target, run_id)
+    return summary
+
+
+@app.post("/api/projects/{project_id}/tutor/chat")
+def tutor_chat(project_id: str, req: ChatRequest) -> dict:
+    return tutor.chat(project_id, req.provider, req.model, req.target, req.run_id, req.question)

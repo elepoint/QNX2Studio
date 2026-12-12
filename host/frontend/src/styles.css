@@ -54,3 +54,11 @@ tr.sel { background: #eaf4fa; }
 .modal { position: fixed; inset: 0; background: rgba(0, 0, 0, .4); display: grid; place-items: center; z-index: 10; }
 .modal-box { background: #fff; padding: 18px; border-radius: 8px; display: grid; gap: 8px; min-width: 280px; }
 @media (max-width: 900px) { .work { grid-template-columns: 1fr; } }
+.tutor .note { color: var(--muted); font-size: 13px; margin: 4px 0; }
+.chat { list-style: none; padding: 0; margin: 8px 0; max-height: 260px; overflow: auto; }
+.chat li { border-bottom: 1px solid var(--line); padding: 6px 0; }
+.chat li.user strong { color: var(--accent); }
+.chat .badges { margin-left: 8px; font-size: 12px; color: var(--muted); }
+.chat .text { white-space: pre-wrap; }
+.grow { flex: 1; min-width: 160px; }
+.consent { display: block; margin: 8px 0; }

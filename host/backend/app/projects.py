@@ -238,3 +238,26 @@ def get_run(project_id: str, run_id: str) -> dict:
     if not path.is_file():
         raise ProjectError(404, "UNKNOWN_RUN")
     return json.loads(path.read_text(encoding="utf-8"))
+
+
+# ---- tutor threads (one file per target, so LIVE_QNX and MOCK_QNX never mix) --------------
+
+def _thread_path(project_id: str, target: str) -> Path:
+    if target not in ("LIVE_QNX", "MOCK_QNX"):
+        raise ProjectError(400, "INVALID_TARGET")
+    return project_dir(project_id) / "tutor_threads" / f"{target}.json"
+
+
+def read_thread(project_id: str, target: str) -> list[dict]:
+    path = _thread_path(project_id, target)
+    return json.loads(path.read_text(encoding="utf-8")) if path.is_file() else []
+
+
+def append_thread(project_id: str, target: str, messages: list[dict]) -> None:
+    with lock:
+        path = _thread_path(project_id, target)
+        _write_json_list(path, read_thread(project_id, target) + messages)
+
+
+def _write_json_list(path: Path, rows: list) -> None:
+    _atomic_write(path, json.dumps(rows, indent=2) + "\n")
