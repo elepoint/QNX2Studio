@@ -152,3 +152,28 @@ def test_mock_observation_and_unknown_target(env):
     assert body["signals"]["queue_depth"]["state"] == "UNPUBLISHED" and body["access_mode"]["target"] == "OBSERVE"
     assert client.get("/api/observe/conv1", params={"project_id": pid, "target": "X"}).status_code == 400
     assert client.get("/api/observe/conv1", params={"project_id": "nope-00000000"}).status_code == 404
+
+
+def test_reconnect_does_not_confirm_old_run(env):
+    client, pid, attach = env
+    from app import projects
+    target = attach(FakeTarget())
+    source_sha = projects.read_source(pid)["sha256"]
+
+    def fake_run(run_id, finished):
+        projects.save_run(pid, {
+            "run_id": run_id, "project_id": pid, "build_id": "build-001", "target": "LIVE_QNX",
+            "input": {"queue_depth": 4}, "decision": {"target_speed_pct": 30}, "write_ok": True,
+            "value_attributed_to_run": True, "source_sha256": source_sha, "finished_at": finished, "status": "ok"})
+
+    def attribution():
+        return client.get("/api/observe/conv1", params={"project_id": pid, "target": "LIVE_QNX"}).json()["run_attribution"]
+
+    fake_run("run-001", "2000-01-01T00:00:00+0900")
+    assert attribution()["status"] == "RUN_CONFIRMED"
+    target.up = False
+    assert attribution()["status"] == "DISCONNECTED"
+    target.up = True
+    assert attribution()["status"] == "RECONNECTED_UNVERIFIED"  # leftover value is not a new result
+    fake_run("run-002", "2999-01-01T00:00:00+0900")
+    assert attribution() == {"status": "RUN_CONFIRMED", "run_id": "run-002", "build_id": "build-001"}

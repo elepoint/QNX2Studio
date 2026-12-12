@@ -1,0 +1,167 @@
+import json
+import shutil
+
+import ezdxf
+import pytest
+
+from conftest import make_client
+
+pytestmark = pytest.mark.skipif(shutil.which("gcc") is None, reason="host gcc required for MOCK_QNX")
+
+MOCK, LIVE = "MOCK_QNX", "LIVE_QNX"
+BASE = """unsigned choose_speed_pct(unsigned queue_depth)
+{
+    const unsigned boost_at = BOOST;
+    if (queue_depth == 0u) {
+        return 0u;
+    }
+    return queue_depth >= boost_at ? 70u : 30u;
+}
+"""
+NINETY = BASE.replace("    return queue_depth >= boost_at", "    if (queue_depth >= 12u) {\n        return 90u;\n    }\n    return queue_depth >= boost_at")
+
+
+def src(boost, ninety=False):
+    return (NINETY if ninety else BASE).replace("BOOST", f"{boost}u")
+
+
+class Lab:
+    def __init__(self, client, name="Lab"):
+        self.c = client
+        self.pid = client.post("/api/projects", json={"display_name": name}).json()["project_id"]
+
+    def source(self, text):
+        sha = self.c.get(f"/api/projects/{self.pid}/source").json()["sha256"]
+        assert self.c.put(f"/api/projects/{self.pid}/source", json={"content": text, "expected_sha256": sha}).status_code == 200
+
+    def build(self, text):
+        self.source(text)
+        b = self.c.post(f"/api/projects/{self.pid}/build", json={"target": MOCK}).json()
+        assert b["status"] == "ready", b
+        return b["build_id"]
+
+    def run(self, depth, build_id):
+        r = self.c.post(f"/api/projects/{self.pid}/run", json={"target": MOCK, "build_id": build_id, "queue_depth": depth})
+        assert r.status_code == 200, r.text
+        return r.json()
+
+    def explain(self, run_id=None, target=MOCK):
+        params = {"target": target, **({"run_id": run_id} if run_id else {})}
+        r = self.c.get(f"/api/projects/{self.pid}/explain", params=params)
+        assert r.status_code == 200, r.text
+        return r.json()
+
+
+def step(body, key):
+    return next(s for s in body["steps"] if s["key"] == key)
+
+
+def test_v09_drawing_binds_exact_labels_and_reports_missing(runtime):
+    client = make_client()
+    lab = Lab(client)
+    body = client.get(f"/api/projects/{lab.pid}/drawing").json()
+    found = {b["label"]: b for b in body["binding"]}
+    assert all(b["found"] for b in found.values())
+    assert found["QueueDepth"]["path"] == "/dev/twin/Lab/Conv1/QueueDepth"
+    assert found["TargetSpeedPct"]["path"] == "/dev/twin/Lab/Conv1/TargetSpeedPct"
+    assert len(body["entities"]) > 10 and body["bounds"]["max_x"] == 800.0
+
+    from app import projects
+    doc = ezdxf.new("R2010")  # a drawing that lacks the output label
+    doc.modelspace().add_text("Conv1", dxfattribs={"insert": (10, 10), "height": 5})
+    doc.modelspace().add_text("QueueDepth", dxfattribs={"insert": (10, 30), "height": 5})
+    (projects.project_dir(lab.pid) / "assets").mkdir(exist_ok=True)
+    doc.saveas(projects.project_dir(lab.pid) / "assets" / "workcell.dxf")
+    again = {b["label"]: b for b in client.get(f"/api/projects/{lab.pid}/drawing").json()["binding"]}
+    assert again["TargetSpeedPct"]["found"] is False and again["TargetSpeedPct"]["x"] is None
+
+
+def test_v11_keyless_four_steps_and_runs_survive_restart(runtime, monkeypatch):
+    for name in ("GEMINI_API_KEY", "OPENAI_API_KEY", "ANTHROPIC_API_KEY"):
+        monkeypatch.delenv(name, raising=False)
+    client = make_client()
+    lab = Lab(client)
+    a = lab.build(src(5))
+    ra = lab.run(4, a)
+    body = lab.explain(ra["run_id"])
+    assert [s["key"] for s in body["steps"]] == ["read", "ran", "wrote", "next"]
+    assert "QueueDepth 4" in step(body, "read")["text"]
+    ran = step(body, "ran")
+    assert ran["function"]["text"].startswith("unsigned choose_speed_pct") and "boost_at = 5u" in ran["function"]["text"]
+    assert ran["binary_sha256"] == ra["binary_sha256"] and ran["source_changed_since_run"] is False
+    wrote = step(body, "wrote")
+    assert wrote["decision_target_speed_pct"] == 30 and wrote["write_ok"] is True and wrote["verdict"] == "CONFIRMED"
+    assert 4 in step(body, "next")["inputs"] and 5 in step(body, "next")["inputs"]
+
+    b = lab.build(src(3))
+    rb = lab.run(4, b)
+    client2 = make_client()  # restart
+    cmp_ = client2.get(f"/api/projects/{lab.pid}/compare", params={"run_a": ra["run_id"], "run_b": rb["run_id"]}).json()
+    assert cmp_["same_input"] is True and cmp_["decision_changed"] is True
+    assert (cmp_["a"]["decision"], cmp_["b"]["decision"]) == (30, 70)
+    assert "-    const unsigned boost_at = 5u;" in cmp_["diff"] and "+    const unsigned boost_at = 3u;" in cmp_["diff"]
+    assert cmp_["a"]["binary_sha256"] != cmp_["b"]["binary_sha256"]
+    # editor now holds B while run A is explained: the banner flag must be set and A's text must stay A's
+    lab.source(src(3))
+    explained_a = lab.explain(ra["run_id"])
+    assert step(explained_a, "ran")["source_changed_since_run"] is True
+    assert "boost_at = 5u" in step(explained_a, "ran")["function"]["text"]
+
+
+def test_v12_new_rules_are_explained_from_their_own_source(runtime):
+    client = make_client()
+    lab = Lab(client)
+    seven = lab.build(src(7))
+    for depth, want in ((6, 30), (7, 70), (8, 70)):
+        assert lab.run(depth, seven)["decision"]["target_speed_pct"] == want
+    extra = lab.build(src(7, ninety=True))
+    wants = {11: 70, 12: 90, 13: 90, 0: 0, 4: 30}
+    runs = {d: lab.run(d, extra) for d in wants}
+    assert {d: r["decision"]["target_speed_pct"] for d, r in runs.items()} == wants
+    body = lab.explain(runs[12]["run_id"])
+    text = json.dumps(body)
+    wrote = step(body, "wrote")
+    assert wrote["decision_target_speed_pct"] == 90 and wrote["verdict"] == "CONFIRMED"
+    assert "return 90u" in step(body, "ran")["function"]["text"]
+    assert "maximum" not in text.lower() and "max is" not in text.lower() and "at most 70" not in text.lower()
+    nxt = step(body, "next")
+    assert {6, 7, 8, 11, 12, 13} <= set(nxt["inputs"]) and 90 in nxt["values_in_source"]
+
+
+def test_explain_without_run_and_with_failed_write(runtime, monkeypatch):
+    client = make_client()
+    lab = Lab(client)
+    none = lab.explain()
+    assert none["mode"] == "OBSERVED_ONLY" and none["headline"] == "Observed value - run unconfirmed"
+    assert "unconfirmed" in step(none, "ran")["text"]
+
+    b = lab.build(src(5))
+    from app import runner
+    failed = runner.run(lab.pid, MOCK, b, True, 4, _out_path="/nonexistent_dir/out.txt")
+    body = lab.explain(failed["run_id"])
+    wrote = step(body, "wrote")
+    assert wrote["verdict"] == "NOT_WRITTEN" and "nothing was written" in wrote["text"]
+
+    import httpx
+    from app import observe
+
+    def down(*_a, **_k):
+        raise httpx.ConnectError("down")
+
+    monkeypatch.setattr(observe, "adaptor_get", down)
+    unpub = lab.explain(target=LIVE)  # no LIVE runs and the target is unreachable
+    assert unpub["mode"] == "OBSERVED_ONLY" and "Disconnected" in step(unpub, "read")["text"]
+
+
+def test_compare_refuses_live_with_mock_and_validates(runtime):
+    client = make_client()
+    lab = Lab(client)
+    b = lab.build(src(5))
+    mock_run = lab.run(4, b)
+    from app import projects
+    live_run = {**mock_run, "run_id": "run-099", "target": LIVE}
+    projects.save_run(lab.pid, live_run)
+    r = client.get(f"/api/projects/{lab.pid}/compare", params={"run_a": mock_run["run_id"], "run_b": "run-099"})
+    assert r.status_code == 400 and r.json()["reason"] == "CANNOT_MIX_LIVE_AND_MOCK_RUNS"
+    assert client.get(f"/api/projects/{lab.pid}/compare", params={"run_a": "run-001", "run_b": "../x"}).status_code == 400
+    assert client.get(f"/api/projects/{lab.pid}/explain", params={"target": LIVE, "run_id": mock_run["run_id"]}).status_code == 400

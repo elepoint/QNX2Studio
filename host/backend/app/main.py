@@ -7,7 +7,7 @@ from fastapi import Depends, FastAPI
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field, StrictBool, StrictInt
 
-from . import observe, projects, runner
+from . import cad_dxf, explain, observe, projects, runner
 
 app = FastAPI(title="QNX2Studio", version="0.1.0")
 
@@ -168,3 +168,33 @@ def demo_status() -> JSONResponse:
         return JSONResponse(status_code=exc.response.status_code, content={"ok": False, "reason": "STATUS_UNAVAILABLE"})
     except (observe.httpx.HTTPError, ValueError):
         return JSONResponse(status_code=503, content={"ok": False, "reason": "TARGET_UNAVAILABLE"})
+
+
+# ---- drawing, explanation, comparison -----------------------------------------------
+
+@app.get("/api/projects/{project_id}/drawing")
+def drawing(project_id: str) -> dict:
+    root = projects.project_dir(project_id)
+    path = root / "assets" / "workcell.dxf"
+    if not path.is_file():
+        path = projects.ASSETS_DIR / "drawings" / "workcell.dxf"  # projects made before the drawing existed
+    parsed = cad_dxf.parse_dxf(path)
+    labels = {row["cad_label"]: row for row in parsed["labels"]}
+    bound = [("device", "Conv1", "Conv1", None),
+             ("input", "QueueDepth", "QueueDepth", observe.QUEUE_PATH),
+             ("output", "TargetSpeedPct", "TargetSpeedPct", observe.SPEED_PATH)]
+    # Only exact labels are bound; a missing label is reported, never replaced by another one.
+    binding = [{"role": role, "label": label, "path": sig_path, "found": name in labels,
+                "x": labels[name]["x"] if name in labels else None,
+                "y": labels[name]["y"] if name in labels else None} for role, label, name, sig_path in bound]
+    return {**parsed, "binding": binding, "source_file": "assets/workcell.dxf"}
+
+
+@app.get("/api/projects/{project_id}/explain")
+def explain_run(project_id: str, target: str = observe.LIVE, run_id: str | None = None) -> dict:
+    return explain.explain(project_id, target, run_id)
+
+
+@app.get("/api/projects/{project_id}/compare")
+def compare_runs(project_id: str, run_a: str, run_b: str) -> dict:
+    return explain.compare(project_id, run_a, run_b)

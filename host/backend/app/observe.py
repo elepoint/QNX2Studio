@@ -82,6 +82,8 @@ def read_mock_signals(project_dir: Path) -> dict:
 
 OBSERVE, CONTROL = "OBSERVE", "CONTROL"
 _last_good: dict = {}
+_conn_state: dict = {}
+_reconnected_at: dict = {}
 
 
 def host_mode() -> str:
@@ -124,10 +126,14 @@ def observe_conv1(project_id: str, target: str) -> dict:
     keys = ("queue_depth", "target_speed_pct")
     memo_key = (project_id, target)
     if reading["connection"] == "CONNECTED":
+        if _conn_state.get(memo_key) == "DISCONNECTED":
+            _reconnected_at[memo_key] = reading["observed_at"]
+        _conn_state[memo_key] = "CONNECTED"
         _last_good[memo_key] = {"observed_at": reading["observed_at"], **{k: reading[k] for k in keys}}
         signals = {k: reading[k] for k in keys}
         last = None
     else:
+        _conn_state[memo_key] = "DISCONNECTED"
         last = _last_good.get(memo_key)
         # Disconnected: the live value is cleared, the last good observation stays labelled as past.
         signals = {k: dict(reading[k], state="STALE" if last else "ERROR",
@@ -141,6 +147,9 @@ def observe_conv1(project_id: str, target: str) -> dict:
         attribution = {"status": "DISCONNECTED", "run_id": None}
     elif speed["state"] != "VALID":
         attribution = {"status": "WAITING", "run_id": None}
+    elif latest and latest.get("finished_at", "") < _reconnected_at.get(memo_key, ""):
+        # The link came back after the last run finished: a leftover value is not a new result.
+        attribution = {"status": "RECONNECTED_UNVERIFIED", "run_id": None}
     elif latest and latest.get("value_attributed_to_run") and latest["decision"]["target_speed_pct"] == speed["value"] \
             and latest["input"]["queue_depth"] in (None, signals["queue_depth"]["value"]):
         attribution = {"status": "RUN_CONFIRMED", "run_id": latest["run_id"], "build_id": latest["build_id"]}
@@ -155,3 +164,5 @@ def observe_conv1(project_id: str, target: str) -> dict:
         "last_run_id": latest["run_id"] if latest else None,
         "source_dirty": bool(latest and latest["source_sha256"] != current_sha),
     }
+
+TARGETS = (LIVE, MOCK)
