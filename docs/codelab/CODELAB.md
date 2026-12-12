@@ -39,14 +39,13 @@ npm.cmd ci
 cd ..\..
 ```
 
-Start the API and the UI in two terminals (or run start_workbench.bat). The API is read-only unless you set QNX2STUDIO_ACCESS_MODE=CONTROL, which this lab never needs.
+On Windows 10, run `.\start_workbench.bat` to start the API (`127.0.0.1:8000`) and UI (`127.0.0.1:5173`) in one window. Once both are ready, `http://127.0.0.1:5173` opens automatically (pass `--no-browser` to skip auto-open), and pressing `Enter`, pressing `Ctrl+C`, or closing the window stops both servers. The API is read-only unless you set `QNX2STUDIO_ACCESS_MODE=CONTROL`, which this lab never needs.
 
 ```powershell
-.\.venv\Scripts\python.exe -m uvicorn app.main:app --app-dir host/backend --host 127.0.0.1 --port 8000
-cd host\frontend; npm.cmd run dev
+.\start_workbench.bat
 ```
 
-Open http://127.0.0.1:5173. On the MOCK_QNX route you can skip the rest of this step.
+For `MOCK_QNX` on non-Windows hosts (unverified fallback), run `python3 scripts/workbench.py`. On the MOCK_QNX route you can skip the rest of this step.
 
 ### LIVE_QNX: build, boot, deploy
 

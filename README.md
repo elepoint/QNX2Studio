@@ -27,8 +27,9 @@ cd host\frontend; npm.cmd ci; cd ..\..
 .\start_workbench.bat
 ```
 
-Open <http://127.0.0.1:5173>, choose **Create**, create a project, write the rule, press **Build & Deploy**, then **Publish Input & Run**.
-On Linux or macOS run the two commands inside `start_workbench.bat` by hand (`python3 -m uvicorn ...`, `npm run dev`).
+On Windows 10, `.\start_workbench.bat` starts the API (`127.0.0.1:8000`) and web UI (`127.0.0.1:5173`) in one window, opens `http://127.0.0.1:5173` automatically once both are ready, and stops both servers when you press `Enter`, press `Ctrl+C`, or close the window (pass `--no-browser` to skip opening the browser).
+Choose **Create**, create a project, write the rule, press **Build & Deploy**, then **Publish Input & Run**.
+For `MOCK_QNX` on non-Windows hosts (unverified fallback), run `python3 scripts/workbench.py`.
 
 ## Full run on QNX 8.0 (LIVE_QNX)
 
@@ -51,7 +52,7 @@ Verified on Windows 10, QNX SDP 8.0 (`qcc`, `gcc_ntox86_64`), QEMU 11.1.0 and th
    Invoke-RestMethod http://127.0.0.1:1502/api/health      # access_mode: OBSERVE
    ```
 
-4. Start the workbench (`start_workbench.bat`) and pick target **LIVE_QNX**.
+4. Start the workbench (`.\start_workbench.bat`) and pick target **LIVE_QNX**.
 
 `guest_services.ps1` uses the passwordless `sudo` of the Quick Start VM and its documented default account; it is meant for that local VM only.
 Command-line evidence run (same API the UI uses): `python scripts/live_matrix.py --target LIVE_QNX --phases ab,extended`.
@@ -95,7 +96,7 @@ The original CB1 control demo is kept as an isolated regression: start the guest
 | `host/backend/` | FastAPI app (`projects`, `runner`, `observe`, `explain`, `tutor`, `secrets_store`) and tests |
 | `host/frontend/` | React workbench (Vite) |
 | `assets/drawings/` | deterministic DXF drawings (`python scripts/generate_drawings.py`) |
-| `scripts/` | QEMU, deploy, guest services, evidence and regression scripts |
+| `scripts/` | workbench launcher, QEMU, deploy, guest services, evidence and regression scripts |
 | `docs/codelab/` | dependency-free codelab |
 
 User data is stored under `.runtime/` (ignored by Git).

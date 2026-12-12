@@ -85,10 +85,9 @@ python -m venv .venv
 cd host\frontend
 npm.cmd ci
 cd ..\..</code></pre></div>
-<p>Start the API and the UI in two terminals (or run start_workbench.bat). The API is read-only unless you set QNX2STUDIO_ACCESS_MODE=CONTROL, which this lab never needs.</p>
-<div class="snippet"><div class="tools"><span class="lang">PowerShell</span><button type="button" class="copy enhanced-only" aria-label="Copy code">Copy</button></div><pre><code>.\.venv\Scripts\python.exe -m uvicorn app.main:app --app-dir host/backend --host 127.0.0.1 --port 8000
-cd host\frontend; npm.cmd run dev</code></pre></div>
-<p>Open http://127.0.0.1:5173. On the MOCK_QNX route you can skip the rest of this step.</p>
+<p>On Windows 10, run <code>.\start_workbench.bat</code> to start the API (<code>127.0.0.1:8000</code>) and UI (<code>127.0.0.1:5173</code>) in one window. Once both are ready, <code>http://127.0.0.1:5173</code> opens automatically (pass <code>--no-browser</code> to skip auto-open), and pressing <code>Enter</code>, pressing <code>Ctrl+C</code>, or closing the window stops both servers. The API is read-only unless you set <code>QNX2STUDIO_ACCESS_MODE=CONTROL</code>, which this lab never needs.</p>
+<div class="snippet"><div class="tools"><span class="lang">PowerShell</span><button type="button" class="copy enhanced-only" aria-label="Copy code">Copy</button></div><pre><code>.\start_workbench.bat</code></pre></div>
+<p>For <code>MOCK_QNX</code> on non-Windows hosts (unverified fallback), run <code>python3 scripts/workbench.py</code>. On the MOCK_QNX route you can skip the rest of this step.</p>
 <h3>LIVE_QNX: build, boot, deploy</h3>
 <p>Put the QPP v1.1.0 build at .qpp/qpp/nto/x86_64/o/qpp (follow the QPP README) and the Quick Start image files ifs.bin and disk-qemu under .qemu/qemu/output/. Load the SDP environment in the same cmd call that runs make; do not read %QNX_TARGET% on the same command line, because cmd expands it before the SDP script has set it.</p>
 <div class="snippet"><div class="tools"><span class="lang">PowerShell</span><button type="button" class="copy enhanced-only" aria-label="Copy code">Copy</button></div><pre><code>$bat = "$HOME\qnx800\qnxsdp-env.bat"
