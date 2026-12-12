@@ -1,7 +1,5 @@
-# Local Reference, Runtime Vault & Secrets (Never commit)
-.ref/
+# Local runtime data and secrets (never commit)
 .runtime/
-handoff/
 .env
 .env.*
 !.env.example

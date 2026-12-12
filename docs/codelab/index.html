@@ -1,0 +1,184 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Your first QNX control app: write a rule, run it on QNX 8.0, compare two versions</title>
+<style>
+*{box-sizing:border-box}
+:root{color-scheme:light;--ink:#19342d;--muted:#52655e;--green:#116446;--line:#cfd8cc;--paper:#fafbf5;--rail:#112e27;--mono:"Cascadia Code",Consolas,monospace;--rail-width:280px;--bar:60px}
+body{margin:0;background:var(--paper);color:var(--ink);font:16px/1.64 system-ui,"Segoe UI",sans-serif}
+a{color:#076647;text-underline-offset:.19em}a:hover{text-decoration-thickness:2px}
+button,input{font:inherit}button{cursor:pointer}button,a,input{touch-action:manipulation}button:focus-visible,a:focus-visible,input:focus-visible,[tabindex="-1"]:focus-visible{outline:3px solid #e89725;outline-offset:3px}
+[hidden]{display:none!important}.enhanced-only{display:none}.js .enhanced-only{display:inline-flex}
+.skip{position:fixed;top:-5rem;left:1rem;z-index:9;background:white;padding:.5rem 1rem}.skip:focus{top:0}
+.rail{position:fixed;inset:0 auto 0 0;width:var(--rail-width);background:var(--rail);color:#f3f8ed;display:flex;flex-direction:column;overflow:auto;z-index:3}
+.brand{padding:25px 20px 22px;display:flex;gap:12px;align-items:center;border-bottom:1px solid #385248}.brand-mark{border:1px solid #98c597;border-radius:6px;color:#c0ed9a;font:700 19px var(--mono);padding:5px 6px}.brand strong,.brand small{display:block}.brand strong{font-size:18px;line-height:1.2;letter-spacing:-.03em}.brand small{font-size:12px;color:#bfd1c2}
+.rail nav{padding:16px 10px}.rail nav a{display:grid;grid-template-columns:30px 1fr auto;align-items:center;gap:9px;text-decoration:none;color:#eff7eb;font-weight:560;font-size:13px;line-height:1.35;padding:12px 10px;border:1px solid transparent;border-radius:6px;margin-bottom:3px}
+.rail nav a:hover{background:#1c3f32}.rail nav a[aria-current=step]{background:#274b3d;border-color:#689071}.rail nav small{color:#b9cbbf;font:11px var(--mono)}.rail .indicator{display:grid;place-items:center;height:27px;width:27px;border:1px solid #60776a;color:#cbdacf;border-radius:50%;font:12px var(--mono)}
+.rail .seen .indicator{border-style:double;border-width:3px;color:white}.rail .done .indicator{background:#c5ec9e;color:#173b28;border-color:#c5ec9e}
+.progress-area{margin:auto 21px 19px;padding-top:16px}.progress-area label{font:12px var(--mono);color:#d5e3cf}progress{display:block;width:100%;height:7px;accent-color:#bbdf92;border:0;border-radius:8px;background:#345447;margin:8px 0}progress::-webkit-progress-bar{background:#345447;border-radius:8px}progress::-webkit-progress-value{background:#bbdf92;border-radius:8px}progress::-moz-progress-bar{background:#bbdf92}
+.shell{margin-left:var(--rail-width);min-width:0}.bar{position:sticky;top:0;z-index:2;background:var(--paper);border-bottom:1px solid var(--line);min-height:var(--bar);display:flex;align-items:center;gap:12px;padding:8px clamp(16px,3vw,54px);font-size:13px}.bar .source{margin-left:auto;white-space:nowrap;font-weight:600}.bar .where{color:var(--muted)}.menu,.button-link{align-items:center;justify-content:center;text-decoration:none;font-weight:650;border-radius:6px;padding:7px 12px;border:1px solid #b8c5b8;background:#fff;color:var(--ink)}.menu:hover,.button-link:hover{background:#eef3e8}.menu{gap:7px}
+main{max-width:1000px;margin:auto;padding:clamp(24px,4.5vw,68px) clamp(18px,5vw,76px) 55px}
+article{scroll-margin-top:70px;min-width:0}.kicker{display:flex;align-items:center;gap:12px;font:650 12px var(--mono);color:#316047;margin:0 0 15px}.kicker span+span{border-left:1px solid #9cbcaa;padding-left:12px}
+h1,h2,h3{line-height:1.16;letter-spacing:-.035em;text-wrap:balance}h1{font-size:clamp(30px,3.8vw,56px);font-weight:730;margin:0 0 20px;max-width:30ch}h1 small{display:block;font:540 clamp(17px,1.7vw,24px)/1.4 system-ui,sans-serif;letter-spacing:-.02em;margin-top:12px;color:var(--muted)}
+h2{font-size:clamp(28px,3vw,44px);margin:0 0 20px}#step-0 h2{font-size:24px;margin-top:28px}h3{font-size:clamp(20px,2vw,26px);margin:34px 0 10px}p{margin:12px 0}li+li{margin-top:9px}ol,ul{padding-left:25px}li::marker{color:var(--green);font-weight:750}.intro{font-size:18px;color:#364f45;max-width:76ch}
+code{font-family:var(--mono);font-size:.89em}p code,li code,td code,.note code{background:#e9eee5;padding:.05em .24em;border-radius:3px;overflow-wrap:anywhere}td code{white-space:nowrap;overflow-wrap:normal}
+.plate{margin:18px 0 24px;border:1px solid #b9c9b8;border-radius:9px;overflow:hidden;background:#f0f5ec}.svg-scroll,.table-scroll{overflow-x:auto}.plate svg{display:block;width:100%;max-width:100%;height:auto}.plate figcaption{border-top:1px solid #ccd7c7;padding:8px 14px;font:12px/1.4 var(--mono);color:#485f51}.plate .box{fill:#fff;stroke:#90a99a}.plate .major{fill:#204c3c;stroke:#1e4739}.plate text{font-family:system-ui,sans-serif;fill:#1c392c}.plate .node,.plate .subnode{text-anchor:middle}.plate .node{font-size:16px;font-weight:680}.plate .subnode{font-size:12px}.plate .bright{fill:white}.plate .pale{fill:#d5e7cd}.plate .lane,.plate .wiretag{font:600 11px var(--mono)}.plate .wire{stroke:#506d62;stroke-width:1.9;fill:none}.plate .divide{stroke:#839d8e;stroke-dasharray:4 5}
+.note{margin:18px 0;padding:14px 18px 15px;border:1px solid var(--note-line);border-left:4px solid var(--note-accent);border-radius:5px;background:var(--note-bg)}.note strong:first-child{display:block;margin-bottom:4px;color:var(--note-accent);font-size:13px}.gotcha{--note-accent:#895309;--note-line:#e6cfaa;--note-bg:#fff7e7}.verified{--note-accent:#196040;--note-line:#bad6bc;--note-bg:#edf7ea}.safety{--note-accent:#8c392d;--note-line:#e3c7ba;--note-bg:#fff1e9}.disclosure{--note-accent:#365d75;--note-line:#c5d6e1;--note-bg:#eff5f8}.note code{background:#ffffff94}
+.snippet{margin:16px 0 21px;border-radius:8px;background:#152c27;color:#e6f0e8;overflow:hidden;border:1px solid #1b3a2f}.tools{display:flex;align-items:center;gap:6px;flex-wrap:wrap;background:#233d34;border-bottom:1px solid #41594d;padding:8px 10px}.tools .lang{font:12px var(--mono);color:#dce9db}.tools button{background:transparent;border:1px solid #74877b;border-radius:4px;color:#e3ede3;padding:4px 8px;font:600 12px/1.4 system-ui,sans-serif}.tools button[aria-pressed=true]{background:#d3e5c6;color:#173b28;border-color:#d3e5c6}.tools .copy{margin-left:auto}.tools button:hover{border-color:white}pre{margin:0;overflow:auto;padding:15px 17px 18px;line-height:1.55;tab-size:4}pre code{font-size:13px;color:inherit}
+.table-scroll{margin:14px 0}table{border-collapse:collapse;width:100%;font-size:14px}th,td{border-bottom:1px solid var(--line);padding:11px 12px;text-align:left;vertical-align:top}th{background:#e9eee5}td:first-child{font-weight:600}
+.checks{padding:17px 20px;border:1px solid #b5cbb4;border-radius:7px;background:#f0f5e9}.checks label{display:flex;align-items:flex-start;gap:11px;padding:5px 0;cursor:pointer}.checks input{accent-color:var(--green);width:17px;height:17px;flex-shrink:0;margin:5px 0 0}
+.pager{border-top:1px solid var(--line);margin-top:30px;padding-top:20px;display:flex;align-items:center;justify-content:space-between;gap:12px}.pager .next{background:var(--green);color:white;border-color:var(--green);margin-left:auto}.pager .next:hover{background:#154a36}.closed .rail{display:none}.closed .shell{margin-left:0}.muted{color:var(--muted)}.sr{position:absolute;width:1px;height:1px;padding:0;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+@media(max-width:860px){:root{--rail-width:248px}.bar .where{display:none}main{padding-left:22px;padding-right:22px}}
+@media(max-width:700px){.rail{position:static;width:auto;max-height:calc(80dvh - var(--bar));border-bottom:1px solid var(--line)}.js .rail{position:fixed;top:var(--bar);left:0;right:0;bottom:auto;box-shadow:0 12px 18px #132e252e}.brand{padding:12px 18px}.rail nav{padding:8px;display:grid;grid-template-columns:repeat(auto-fit,minmax(195px,1fr))}.rail nav a{padding:8px}.progress-area{margin:0 18px 13px;padding:4px 0}.shell{margin-left:0}.bar{font-size:12px}main{padding:25px 16px 40px}.plate svg{min-width:565px}.table-scroll table{min-width:570px}.tools{gap:5px}.tools button{font-size:11px}.checks{padding:13px 14px}}
+@media print{.rail,.bar,.pager,.tools button,.skip{display:none!important}.shell{margin:0}main{padding:0;max-width:none}article[hidden],.snippet pre[hidden]{display:block!important}article{break-before:page}pre{white-space:pre-wrap}.plate,.note{break-inside:avoid}}
+</style>
+</head>
+<body>
+<a class="skip" href="#reader">Skip to lesson</a>
+<aside id="rail" class="rail" aria-label="Codelab outline">
+<div class="brand"><span class="brand-mark" aria-hidden="true">Q2</span><div><strong>QNX2Studio</strong><small>QNX 8.0 Codelab</small></div></div>
+<nav id="outline" aria-label="Steps">
+<a href="#step-0" data-name="Overview and architecture"><span class="indicator" aria-hidden="true">0</span><span>Overview and architecture</span><small>5m</small></a>
+<a href="#step-1" data-name="Set up the host"><span class="indicator" aria-hidden="true">1</span><span>Set up the host</span><small>10m</small></a>
+<a href="#step-2" data-name="Create your project"><span class="indicator" aria-hidden="true">2</span><span>Create your project</span><small>5m</small></a>
+<a href="#step-3" data-name="Write version A and predict"><span class="indicator" aria-hidden="true">3</span><span>Write version A and predict</span><small>10m</small></a>
+<a href="#step-4" data-name="Run A on QNX and read the evidence"><span class="indicator" aria-hidden="true">4</span><span>Run A on QNX and read the evidence</span><small>10m</small></a>
+<a href="#step-5" data-name="Change to version B and compare"><span class="indicator" aria-hidden="true">5</span><span>Change to version B and compare</span><small>10m</small></a>
+<a href="#step-6" data-name="Reopen, then add your own rule"><span class="indicator" aria-hidden="true">6</span><span>Reopen, then add your own rule</span><small>15m</small></a>
+<a href="#step-7" data-name="What OBSERVE guarantees, and troubleshooting"><span class="indicator" aria-hidden="true">7</span><span>What OBSERVE guarantees, and troubleshooting</span><small>8m</small></a>
+</nav>
+<div class="progress-area"><label for="progress" id="progress-label">0 of 8 steps complete</label><progress id="progress" value="0" max="8"></progress></div>
+</aside>
+<div class="shell">
+<header class="bar"><button type="button" id="menu" class="menu enhanced-only" aria-expanded="true" aria-controls="rail"><span aria-hidden="true">&#9776;</span> Steps</button><span class="where">Overview and architecture</span><a class="source" href="CODELAB.md">Markdown source</a></header>
+<main id="reader" tabindex="-1">
+<article id="step-0" aria-labelledby="heading-0"><p class="kicker"><span>Overview</span><span>5 min</span></p>
+<h1 tabindex="-1">Your first QNX control app: write a rule, run it on QNX 8.0, compare two versions</h1>
+<h2 id="heading-0" tabindex="-1">Overview and architecture</h2><p class="intro">A virtual conveyor, Conv1, has items waiting in front of it. You write one C function, choose_speed_pct(), that picks a target belt speed in percent of maximum. The app reads the queue once, publishes one value and exits. The value is a request; it does not mean a physical belt moved.</p>
+<h3>Choose your route</h3>
+<p>LIVE_QNX builds with the QNX SDP 8.0 compiler, deploys to a real QNX 8.0 x86_64 QEMU guest and reads real QPP signals. MOCK_QNX needs only a host C compiler (gcc): it compiles your same control.c for the host and uses two plain files instead of QPP. Every run is labelled with its target, and the two are never compared with each other.</p>
+<h3>How a value travels</h3>
+<figure class="plate"><div class="svg-scroll"><svg role="img" aria-labelledby="t d" viewBox="0 0 760 150" xmlns="http://www.w3.org/2000/svg">
+<title id="t">Signal path</title><desc id="d">Your control.c runs on QNX, writes a QPP signal, qpp_adaptor in OBSERVE mode exposes it read-only to the host API and the workbench.</desc>
+<defs><marker id="a" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M0 0 9 5 0 10z" fill="#506d62"/></marker></defs>
+<g class="box"><rect x="8" y="40" width="120" height="60" rx="6"/><rect x="158" y="40" width="130" height="60" rx="6"/><rect x="318" y="40" width="140" height="60" rx="6" class="major"/><rect x="488" y="40" width="120" height="60" rx="6"/><rect x="636" y="40" width="116" height="60" rx="6"/></g>
+<g class="node" text-anchor="middle"><text x="68" y="66">control.c</text><text x="68" y="84" class="subnode">your rule</text>
+<text x="223" y="66">Conv1 app</text><text x="223" y="84" class="subnode">QNX or host</text>
+<text x="388" y="66" class="bright">QPP signals</text><text x="388" y="84" class="subnode pale">/dev/twin/Lab/Conv1</text>
+<text x="548" y="66">qpp_adaptor</text><text x="548" y="84" class="subnode">OBSERVE, read only</text>
+<text x="694" y="66">Host API + UI</text><text x="694" y="84" class="subnode">observe, explain</text></g>
+<g class="wire"><path d="M128 70H156" marker-end="url(#a)"/><path d="M288 70H316" marker-end="url(#a)"/><path d="M458 70H486" marker-end="url(#a)"/><path d="M608 70H634" marker-end="url(#a)"/></g>
+<text x="8" y="130" class="lane">lab input tool publishes QueueDepth; your app writes TargetSpeedPct</text></svg></div><figcaption>One decision, from source to drawing</figcaption></figure>
+<p>Your control.c is linked with a fixed main.c. A separate input tool publishes QueueDepth. Your app writes TargetSpeedPct. The host only observes both paths through qpp_adaptor, which runs in OBSERVE mode and rejects every change request.</p>
+<aside class="note safety"><strong>Not a safety system</strong>This lab shows how a software decision is traced to a signal. It is not safety-certified and does not control real equipment.</aside>
+<h3>Verify this step</h3><div class="checks" role="group" aria-label="Step verification"><label><input id="check-0-0" type="checkbox"><span>I chose LIVE_QNX or MOCK_QNX.</span></label><label><input id="check-0-1" type="checkbox"><span>I can name the file I will edit (src/control.c) and the function (choose_speed_pct).</span></label></div>
+<nav class="pager" aria-label="Step navigation"><a class="button-link next" href="#step-1">Next &#8594;</a></nav></article>
+<article id="step-1" aria-labelledby="heading-1" hidden><p class="kicker"><span>Step 1 of 7</span><span>10 min</span></p>
+<h2 id="heading-1" tabindex="-1">Set up the host</h2><p class="intro">Install Python 3.10+, Node.js with npm and a host C compiler for the MOCK_QNX route. The LIVE_QNX route additionally needs QNX SDP 8.0, the QNX 8.0 Quick Start Target Image for QEMU, QEMU and PuTTY (plink and pscp).</p>
+<h3>Python and the web UI (both routes)</h3>
+<div class="snippet"><div class="tools"><span class="lang">PowerShell</span><button type="button" class="copy enhanced-only" aria-label="Copy code">Copy</button></div><pre><code>git clone &lt;repository-url&gt; QNX2Studio
+cd QNX2Studio
+python -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -r host/backend/requirements.txt
+cd host\frontend
+npm.cmd ci
+cd ..\..</code></pre></div>
+<p>Start the API and the UI in two terminals (or run start_workbench.bat). The API is read-only unless you set QNX2STUDIO_ACCESS_MODE=CONTROL, which this lab never needs.</p>
+<div class="snippet"><div class="tools"><span class="lang">PowerShell</span><button type="button" class="copy enhanced-only" aria-label="Copy code">Copy</button></div><pre><code>.\.venv\Scripts\python.exe -m uvicorn app.main:app --app-dir host/backend --host 127.0.0.1 --port 8000
+cd host\frontend; npm.cmd run dev</code></pre></div>
+<p>Open http://127.0.0.1:5173. On the MOCK_QNX route you can skip the rest of this step.</p>
+<h3>LIVE_QNX: build, boot, deploy</h3>
+<p>Put the QPP v1.1.0 build at .qpp/qpp/nto/x86_64/o/qpp (follow the QPP README) and the Quick Start image files ifs.bin and disk-qemu under .qemu/qemu/output/. Load the SDP environment in the same cmd call that runs make; do not read %QNX_TARGET% on the same command line, because cmd expands it before the SDP script has set it.</p>
+<div class="snippet"><div class="tools"><span class="lang">PowerShell</span><button type="button" class="copy enhanced-only" aria-label="Copy code">Copy</button></div><pre><code>$bat = "$HOME\qnx800\qnxsdp-env.bat"
+cmd.exe /d /c "call `"$bat`" &gt;nul 2&gt;&amp;1 &amp;&amp; cd /d qnx &amp;&amp; make all"
+powershell -ExecutionPolicy Bypass -File scripts\run_qemu.ps1</code></pre></div>
+<p>Keep the QEMU window open (it holds the guest). In another terminal deploy the binaries and start the lab services: qpp with the lab catalog plus qpp_adaptor in OBSERVE mode, and no safety controller.</p>
+<div class="snippet"><div class="tools"><span class="lang">PowerShell</span><button type="button" class="copy enhanced-only" aria-label="Copy code">Copy</button></div><pre><code>powershell -ExecutionPolicy Bypass -File scripts\deploy_qnx.ps1
+powershell -ExecutionPolicy Bypass -File scripts\guest_services.ps1 -Profile lab
+Invoke-RestMethod http://127.0.0.1:1502/api/health</code></pre></div>
+<aside class="note verified"><strong>Verified output</strong>The health call returned: {"status":"ok","target":"QNX_8_0","qpp_mount":"/dev/twin","access_mode":"OBSERVE"}. Windows 10, QNX SDP 8.0 (qcc for gcc_ntox86_64), QEMU 11.1.0, guest x86_64.</aside>
+<aside class="note gotcha"><strong>Gotcha</strong>PuTTY in batch mode refuses an uncached host key. The scripts read the loopback guest's fingerprint and pass it with -hostkey. A guest started from a short-lived automation session can be stopped when that session ends; start it from a terminal you keep open.</aside>
+<h3>Verify this step</h3><div class="checks" role="group" aria-label="Step verification"><label><input id="check-1-0" type="checkbox"><span>The workbench opens and shows OBSERVE &#183; Read only.</span></label><label><input id="check-1-1" type="checkbox"><span>LIVE only: the health call shows access_mode OBSERVE.</span></label></div>
+<nav class="pager" aria-label="Step navigation"><a class="button-link" href="#step-0">&#8592; Previous</a><a class="button-link next" href="#step-2">Next &#8594;</a></nav></article>
+<article id="step-2" aria-labelledby="heading-2" hidden><p class="kicker"><span>Step 2 of 7</span><span>5 min</span></p>
+<h2 id="heading-2" tabindex="-1">Create your project</h2><p class="intro">Choose Create, keep the template Conveyor Conv1, name the project and press Create project. The workbench copies the template into its own folder under .runtime/projects/&lt;project_id&gt;/ and never changes the template.</p>
+<div class="table-scroll"><table><thead><tr><th>File</th><th>What it is</th><th>Who edits it</th></tr></thead><tbody><tr><td>src/control.c</td><td>choose_speed_pct(): your rule</td><td>you</td></tr><tr><td>src/main.c</td><td>reads QueueDepth, validates, calls your function, writes TargetSpeedPct</td><td>template</td></tr><tr><td>Makefile, lab_catalog.json</td><td>reference build and the two QPP signals</td><td>template</td></tr></tbody></table></div>
+<p>Two projects may share a display name; each gets its own folder id, so neither overwrites the other. If you edit control.c in another editor, the workbench detects the change when you save and shows a conflict instead of overwriting.</p>
+<p>The starter contains a marker line. If you press Build &amp; Deploy before writing the rule, the build is refused and the message names src/control.c and choose_speed_pct.</p>
+<h3>Verify this step</h3><div class="checks" role="group" aria-label="Step verification"><label><input id="check-2-0" type="checkbox"><span>I created a project and found its source path.</span></label><label><input id="check-2-1" type="checkbox"><span>I saw the starter refused before I wrote anything.</span></label></div>
+<nav class="pager" aria-label="Step navigation"><a class="button-link" href="#step-1">&#8592; Previous</a><a class="button-link next" href="#step-3">Next &#8594;</a></nav></article>
+<article id="step-3" aria-labelledby="heading-3" hidden><p class="kicker"><span>Step 3 of 7</span><span>10 min</span></p>
+<h2 id="heading-3" tabindex="-1">Write version A and predict</h2><p class="intro">Rule: an empty queue stops the belt (0%), 1 to 4 items run at 30%, 5 or more run at 70%. Before you run it, write down what input 4 will give.</p>
+<div class="snippet"><div class="tools"><span class="lang">C</span><button type="button" class="copy enhanced-only" aria-label="Copy code">Copy</button></div><pre><code>unsigned choose_speed_pct(unsigned queue_depth)
+{
+    const unsigned boost_at = 5u;
+    if (queue_depth == 0u) {
+        return 0u;
+    }
+    return queue_depth &gt;= boost_at ? 70u : 30u;
+}</code></pre></div>
+<p>Delete the QNX2STUDIO_STARTER_TODO line, press Save, then Build &amp; Deploy. A reference copy is shown read-only on the Learn page; try without it first.</p>
+<div class="table-scroll"><table><thead><tr><th>Input</th><th>Your prediction</th><th>Why</th></tr></thead><tbody><tr><td>4</td><td>?</td><td>which condition is false?</td></tr><tr><td>5</td><td>?</td><td>&gt;= includes the boundary</td></tr><tr><td>0</td><td>?</td><td>empty queue</td></tr></tbody></table></div>
+<h3>Verify this step</h3><div class="checks" role="group" aria-label="Step verification"><label><input id="check-3-0" type="checkbox"><span>I saved version A and the build status says ready.</span></label><label><input id="check-3-1" type="checkbox"><span>I wrote a prediction for input 4 before running.</span></label></div>
+<nav class="pager" aria-label="Step navigation"><a class="button-link" href="#step-2">&#8592; Previous</a><a class="button-link next" href="#step-4">Next &#8594;</a></nav></article>
+<article id="step-4" aria-labelledby="heading-4" hidden><p class="kicker"><span>Step 4 of 7</span><span>10 min</span></p>
+<h2 id="heading-4" tabindex="-1">Run A on QNX and read the evidence</h2><p class="intro">Type 4 in Queue depth and press Publish Input &amp; Run. The workbench publishes 4 with the lab input tool, runs your binary once, then re-reads both signals.</p>
+<p>Open Command and build evidence. You see the exact compile, copy and run commands, their exit codes, the build and run ids, and the SHA-256 of the source and of the binary. On LIVE_QNX the guest's own shasum must equal the host hash or the build is marked deploy_failed and cannot be run.</p>
+<div class="table-scroll"><table><thead><tr><th>Signal</th><th>QPP path</th><th>Written by</th><th>Expected for A</th></tr></thead><tbody><tr><td>QueueDepth</td><td>/dev/twin/Lab/Conv1/QueueDepth</td><td>lab input tool</td><td>4</td></tr><tr><td>TargetSpeedPct</td><td>/dev/twin/Lab/Conv1/TargetSpeedPct</td><td>your app</td><td>30</td></tr></tbody></table></div>
+<aside class="note verified"><strong>Verified output (LIVE_QNX)</strong>build-001 binary sha256 a9f437c3d773f64de682766dc65c1d381931b43410201b81d072f8fbde6d5f43; run-001 with input 4: the rule returned 30, write_ok true, QPP re-read QueueDepth=4 TargetSpeedPct=30.</aside>
+<p>The Conv1 inspector, the drawing and the explanation read the same observation. The four-step explanation (what was read, what ran, what was written, next experiment) needs no API key.</p>
+<aside class="note gotcha"><strong>Unpublished is not zero</strong>Before any input is published QueueDepth is unpublished and the panel says Waiting for QueueDepth. A published 0 shows as Queue 0 &#183; Target 0%. If a run fails, any value still in QPP belongs to an earlier run and is not attributed to the failed one.</aside>
+<h3>Verify this step</h3><div class="checks" role="group" aria-label="Step verification"><label><input id="check-4-0" type="checkbox"><span>The run shows input 4, result 30 and write_ok true.</span></label><label><input id="check-4-1" type="checkbox"><span>I can say which build id produced it.</span></label></div>
+<nav class="pager" aria-label="Step navigation"><a class="button-link" href="#step-3">&#8592; Previous</a><a class="button-link next" href="#step-5">Next &#8594;</a></nav></article>
+<article id="step-5" aria-labelledby="heading-5" hidden><p class="kicker"><span>Step 5 of 7</span><span>10 min</span></p>
+<h2 id="heading-5" tabindex="-1">Change to version B and compare</h2><p class="intro">Change boost_at from 5u to 3u, save, Build &amp; Deploy again, and run the same input 4. Version B is a new build; A's record is kept. Mark one run as A and one as B and press Compare.</p>
+<div class="table-scroll"><table><thead><tr><th>Input</th><th>A (5)</th><th>B (3)</th><th>Why check it</th></tr></thead><tbody><tr><td>4</td><td>30</td><td>70</td><td>the effect of your change</td></tr><tr><td>2</td><td>30</td><td>30</td><td>still below both thresholds; catches 'always 70'</td></tr><tr><td>3</td><td>30</td><td>70</td><td>equals B's threshold; catches &gt; instead of &gt;=</td></tr><tr><td>5</td><td>70</td><td>70</td><td>equals A's threshold</td></tr><tr><td>6</td><td>70</td><td>70</td><td>above both</td></tr><tr><td>0</td><td>0</td><td>0</td><td>empty queue</td></tr></tbody></table></div>
+<aside class="note verified"><strong>Verified output (LIVE_QNX)</strong>All 12 runs matched this table (A: runs 1-6, B: runs 7-12; B's binary sha256 bbb734d429dfbdb8f0deb5671b7d33ba11515d3fd14aae8594ed8351e4bd1e03). The comparison shows a diff of exactly one line, boost_at = 5u to 3u.</aside>
+<p>LIVE_QNX and MOCK_QNX runs are kept in separate lists; the compare request refuses to mix them.</p>
+<h3>Verify this step</h3><div class="checks" role="group" aria-label="Step verification"><label><input id="check-5-0" type="checkbox"><span>A and B ran with the same input and different build ids.</span></label><label><input id="check-5-1" type="checkbox"><span>Input 2 stayed at 30 for both.</span></label></div>
+<nav class="pager" aria-label="Step navigation"><a class="button-link" href="#step-4">&#8592; Previous</a><a class="button-link next" href="#step-6">Next &#8594;</a></nav></article>
+<article id="step-6" aria-labelledby="heading-6" hidden><p class="kicker"><span>Step 6 of 7</span><span>15 min</span></p>
+<h2 id="heading-6" tabindex="-1">Reopen, then add your own rule</h2><p class="intro">Close the project and use Open to return to it. Your source and both runs are still there. Then try the independent challenge without the reference answer.</p>
+<p>Challenge 1: set the threshold to 7 and predict inputs 6, 7 and 8 before running.</p>
+<p>Challenge 2: keep 7 and add a second rule: 12 or more returns 90. Predict 11, 12, 13, then retest 0 and 4. Decide which condition must be tested first and why.</p>
+<div class="snippet"><div class="tools"><span class="lang">C</span><button type="button" class="copy enhanced-only" aria-label="Copy code">Copy</button></div><pre><code>unsigned choose_speed_pct(unsigned queue_depth)
+{
+    const unsigned boost_at = 7u;
+    if (queue_depth == 0u) {
+        return 0u;
+    }
+    if (queue_depth &gt;= 12u) {
+        return 90u;
+    }
+    return queue_depth &gt;= boost_at ? 70u : 30u;
+}</code></pre></div>
+<div class="table-scroll"><table><thead><tr><th>Rule</th><th>Inputs</th><th>Expected results</th></tr></thead><tbody><tr><td>threshold 7</td><td>6, 7, 8</td><td>30, 70, 70</td></tr><tr><td>threshold 7 plus 12 or more is 90</td><td>11, 12, 13, 0, 4</td><td>70, 90, 90, 0, 30</td></tr></tbody></table></div>
+<aside class="note verified"><strong>Verified output (LIVE_QNX)</strong>Both rules produced exactly these results. The explanation for input 12 quotes the function text of that build, including return 90u, and does not claim a maximum of 70%.</aside>
+<p>A 90% value is a requested speed. It does not tell you how fast a real belt would move.</p>
+<h3>Verify this step</h3><div class="checks" role="group" aria-label="Step verification"><label><input id="check-6-0" type="checkbox"><span>My predictions were written before the runs.</span></label><label><input id="check-6-1" type="checkbox"><span>I can explain why the 12-or-more test has to come before the threshold return.</span></label></div>
+<nav class="pager" aria-label="Step navigation"><a class="button-link" href="#step-5">&#8592; Previous</a><a class="button-link next" href="#step-7">Next &#8594;</a></nav></article>
+<article id="step-7" aria-labelledby="heading-7" hidden><p class="kicker"><span>Step 7 of 7</span><span>8 min</span></p>
+<h2 id="heading-7" tabindex="-1">What OBSERVE guarantees, and troubleshooting</h2><p class="intro">The lab runs without any safety controller. Reading is allowed; changing the target through the observation path is not.</p>
+<p>Three layers refuse changes: the UI has no control buttons; the host API answers 409 READ_ONLY_OBSERVE_MODE before contacting the target; the target adaptor answers 409 before any handler runs. You can try it yourself (LIVE_QNX):</p>
+<div class="snippet"><div class="tools"><span class="lang">PowerShell</span><button type="button" class="copy enhanced-only" aria-label="Copy code">Copy</button></div><pre><code>Invoke-WebRequest -Method Post -ContentType application/json -Body '{"action":"BREACH"}' http://127.0.0.1:1502/api/fault -SkipHttpErrorCheck</code></pre></div>
+<aside class="note verified"><strong>Verified output</strong>HTTP 409 {"ok":false,"reason":"READ_ONLY_OBSERVE_MODE","access_mode":"OBSERVE"}. The guest's process list and both signal files were identical before and after all blocked requests. This claim covers the observation interface, not operating-system write permissions on QPP files.</aside>
+<div class="table-scroll"><table><thead><tr><th>Symptom</th><th>Check first</th></tr></thead><tbody><tr><td>A value shows a dash</td><td>the signal may be unpublished, the path may differ, or the target may be disconnected; a real 0 shows as 0</td></tr><tr><td>Saved, but 30% did not change</td><td>was the new build ready, and which build id does the latest run show?</td></tr><tr><td>Run says 70, drawing is empty</td><td>check the run's write_ok, the raw QPP value and the observation time</td></tr><tr><td>The app ended but a value remains</td><td>the observer shows the last value; the run record shows which run wrote it</td></tr><tr><td>Save says the file changed on disk</td><td>another editor changed control.c; load the disk version or overwrite on purpose</td></tr></tbody></table></div>
+<p>Optional: the AI tutor panel can explain a selected run through Gemini, OpenAI or Anthropic. It is read-only, needs your own key stored locally, and sends nothing until you allow it for the project. The lab does not need it.</p>
+<h3>Verify this step</h3><div class="checks" role="group" aria-label="Step verification"><label><input id="check-7-0" type="checkbox"><span>I saw the 409 response.</span></label><label><input id="check-7-1" type="checkbox"><span>I know what MOCK_QNX does and does not prove.</span></label></div>
+<nav class="pager" aria-label="Step navigation"><a class="button-link" href="#step-6">&#8592; Previous</a></nav></article>
+</main>
+</div>
+<script>
+const arts=[...document.querySelectorAll('article')],links=[...document.querySelectorAll('#outline a')],checks=[...document.querySelectorAll('.checks input')],bar=document.querySelector('#progress'),label=document.querySelector('#progress-label'),where=document.querySelector('.where'),rail=document.querySelector('#rail'),menu=document.querySelector('#menu');
+let saved=new Set();try{saved=new Set(JSON.parse(localStorage.getItem('qnx2studio-codelab')||'[]'))}catch{}
+function show(){let i=Math.max(0,arts.findIndex(a=>'#'+a.id===location.hash));arts.forEach((a,n)=>a.hidden=n!==i);links.forEach((l,n)=>{n===i?l.setAttribute('aria-current','step'):l.removeAttribute('aria-current')});where.textContent=links[i].dataset.name;progress();window.scrollTo(0,0)}
+function progress(){let done=0;arts.forEach((a,n)=>{const boxes=[...a.querySelectorAll('.checks input')];const all=boxes.length&&boxes.every(b=>b.checked);links[n].classList.toggle('done',all);if(all)done++});bar.value=done;label.textContent=done+' of '+arts.length+' steps complete'}
+checks.forEach(c=>{c.checked=saved.has(c.id);c.addEventListener('change',()=>{c.checked?saved.add(c.id):saved.delete(c.id);try{localStorage.setItem('qnx2studio-codelab',JSON.stringify([...saved]))}catch{}progress()})});
+document.querySelectorAll('.copy').forEach(b=>b.addEventListener('click',async()=>{const text=b.closest('.snippet').querySelector('code').textContent;try{await navigator.clipboard.writeText(text);b.textContent='Copied'}catch{const r=document.createRange();r.selectNodeContents(b.closest('.snippet').querySelector('code'));getSelection().removeAllRanges();getSelection().addRange(r);b.textContent='Press Ctrl+C'}setTimeout(()=>b.textContent='Copy',1800)}));
+menu.addEventListener('click',()=>{const open=menu.getAttribute('aria-expanded')!=='true';menu.setAttribute('aria-expanded',open);rail.style.display=open?'':'none'});
+addEventListener('hashchange',show);document.documentElement.classList.add('js');show();
+</script>
+</body>
+</html>

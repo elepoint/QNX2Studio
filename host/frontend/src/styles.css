@@ -22,7 +22,7 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-
 .status-bar { margin-left: auto; display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
 .chip { background: #1b3646; border-radius: 12px; padding: 3px 10px; font-size: 13px; }
 .chip.ok { background: #14532f; } .chip.warn { background: #6b4a00; } .chip.bad { background: #7a1a14; }
-.chip select { background: #fff; border-radius: 4px; }
+.chip select { background: #fff; color: #10222f; border-radius: 4px; }
 .banner { background: #fff7e0; border-bottom: 1px solid #ecd9a0; padding: 6px 16px; }
 .page { max-width: 820px; margin: 24px auto; padding: 0 16px; line-height: 1.55; }
 .work { display: grid; grid-template-columns: minmax(320px, 1fr) minmax(360px, 1.2fr); gap: 12px; padding: 12px; }

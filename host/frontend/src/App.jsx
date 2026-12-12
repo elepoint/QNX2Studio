@@ -31,7 +31,7 @@ export default function App() {
   const [drawing, setDrawing] = useState(null);
   const [runs, setRuns] = useState([]);
   const [explanation, setExplanation] = useState(null);
-  const [selectedRun, setSelectedRun] = useState(null);
+  const [selection, setSelection] = useState(null);
   const [cmpA, setCmpA] = useState(null);
   const [cmpB, setCmpB] = useState(null);
   const [comparison, setComparison] = useState(null);
@@ -44,6 +44,10 @@ export default function App() {
   const [pending, setPending] = useState(null);
   const gate = useRef(makeGate());
   const scope = useRef(0);
+
+  // A selected run only counts for the project and target it was chosen under.
+  const selectedRun = selection && selection.target === target && selection.project === project?.project_id ? selection.id : null;
+  const setSelectedRun = (id) => setSelection(id ? { target, project: project?.project_id, id } : null);
 
   const dirty = source !== null && text !== source.content;
   const projectId = project?.project_id;
