@@ -23,6 +23,7 @@ TARGETS = (LIVE, MOCK)
 STARTER_HINT = ("Open src/control.c, write choose_speed_pct(), delete the QNX2STUDIO_STARTER_TODO line, "
                 "save, then build again.")
 OUT_RE = re.compile(r"^[A-Za-z0-9_./?-]{1,200}$")
+REMOTE_APP_RE = re.compile(r"^/tmp/qnx2studio/[a-z0-9-]+/build-\d{3,}/conv1_app$")
 _busy = Lock()
 _qnx_env: dict | None = None
 _hostkeys: dict = {}
@@ -245,6 +246,81 @@ def _pick_build(project_id: str, target: str, build_id: str | None) -> dict:
     return build_rec
 
 
+def _preflight_live(build_rec: dict, publish_input: bool) -> None:
+    """Verify guest reachability, common QNX tools, deployed app binary, and services before publishing input."""
+    remote_path = build_rec.get("remote_path") or ""
+    if not REMOTE_APP_RE.match(remote_path):
+        raise ProjectError(
+            409,
+            "GUEST_BINARY_MISSING",
+            build_id=build_rec["build_id"],
+            remote_path=remote_path or None,
+            hint="Deployed app binary path is missing or invalid. Click Build & Deploy to compile and deploy it.",
+        )
+    cmd = (
+        "echo PROBE_OK; "
+        "[ -x /tmp/lab_input ] && echo TOOL_LAB_INPUT=1 || echo TOOL_LAB_INPUT=0; "
+        "[ -x /tmp/qpp ] && echo TOOL_QPP=1 || echo TOOL_QPP=0; "
+        "[ -x /tmp/qpp_adaptor ] && echo TOOL_ADAPTOR=1 || echo TOOL_ADAPTOR=0; "
+        f"[ -x {remote_path} ] && echo APP_BIN=1 || echo APP_BIN=0; "
+        "([ -d /dev/twin ] || sudo pidin -F '%n' 2>/dev/null | tr -d ' ' | grep -Eq '(^|/)qpp$') "
+        "&& echo SVC_QPP=1 || echo SVC_QPP=0; "
+        "(sudo pidin -F '%n' 2>/dev/null | tr -d ' ' | grep -Eq '(^|/)qpp_adaptor$' "
+        "|| pidin -F '%n' 2>/dev/null | tr -d ' ' | grep -Eq '(^|/)qpp_adaptor$') "
+        "&& echo SVC_ADAPTOR=1 || echo SVC_ADAPTOR=0"
+    )
+    probe = _plink("preflight", cmd, timeout=15)
+    out = probe.get("stdout") or ""
+    if "PROBE_OK" not in out:
+        raise ProjectError(
+            503,
+            "GUEST_UNREACHABLE",
+            hint="Start the QNX 8.0 QEMU guest (scripts/run_qemu.ps1) and verify SSH on 127.0.0.1:2222.",
+        )
+    flags = dict(re.findall(r"(TOOL_LAB_INPUT|TOOL_QPP|TOOL_ADAPTOR|APP_BIN|SVC_QPP|SVC_ADAPTOR)=([01])", out))
+    missing_tools = []
+    if publish_input and flags.get("TOOL_LAB_INPUT") != "1":
+        missing_tools.append("/tmp/lab_input")
+    if flags.get("TOOL_QPP") != "1":
+        missing_tools.append("/tmp/qpp")
+    if flags.get("TOOL_ADAPTOR") != "1":
+        missing_tools.append("/tmp/qpp_adaptor")
+    app_missing = flags.get("APP_BIN") != "1"
+    if missing_tools:
+        extra = " Then click Build & Deploy to redeploy your app binary." if app_missing else ""
+        raise ProjectError(
+            409,
+            "GUEST_TOOLS_MISSING",
+            missing_tools=missing_tools,
+            app_binary_missing=app_missing,
+            hint=f"Guest tools missing on QNX ({', '.join(missing_tools)}). "
+                 f"Run scripts/guest_services.ps1 -Profile stop, scripts/deploy_qnx.ps1, and "
+                 f"scripts/guest_services.ps1 -Profile lab.{extra}",
+        )
+    if app_missing:
+        raise ProjectError(
+            409,
+            "GUEST_BINARY_MISSING",
+            build_id=build_rec["build_id"],
+            remote_path=remote_path,
+            hint=f"Deployed app binary is missing on QNX ({remote_path}). "
+                 f"Click Build & Deploy to compile and deploy it again.",
+        )
+    stopped = []
+    if flags.get("SVC_QPP") != "1":
+        stopped.append("qpp")
+    if flags.get("SVC_ADAPTOR") != "1":
+        stopped.append("qpp_adaptor")
+    if stopped:
+        raise ProjectError(
+            503,
+            "GUEST_SERVICES_STOPPED",
+            stopped_services=stopped,
+            hint=f"Required QNX guest services are not running ({', '.join(stopped)}). "
+                 f"Start them with scripts/guest_services.ps1 -Profile lab.",
+        )
+
+
 @_guard
 def run(project_id: str, target: str, build_id: str | None = None, publish_input: bool = True,
         queue_depth: int | None = None, _out_path: str | None = None) -> dict:
@@ -256,13 +332,21 @@ def run(project_id: str, target: str, build_id: str | None = None, publish_input
     if _out_path is not None and not OUT_RE.match(_out_path):
         raise ProjectError(400, "INVALID_OUT_PATH")
     build_rec = _pick_build(project_id, target, build_id)
+    if target == LIVE:
+        _preflight_live(build_rec, publish_input)
     build_id = build_rec["build_id"]
     run_id = projects.new_run_id(project_id)
     folder = projects.project_dir(project_id)
     record = {
         "run_id": run_id, "project_id": project_id, "build_id": build_id, "target": target,
-        "access_mode": "OBSERVE", "input_published": publish_input,
-        "input": {"queue_depth": queue_depth}, "status": "running", "error_stage": None, "reason": None,
+        "access_mode": "OBSERVE", "input_published": False,
+        "input": {
+            "queue_depth": queue_depth,
+            "requested_queue_depth": queue_depth if publish_input else None,
+            "app_queue_depth": None,
+            "input_match": None,
+        },
+        "status": "running", "error_stage": None, "reason": None,
         "decision": {"target_speed_pct": None}, "write_ok": False, "exit_code": None, "app_output": None,
         "commands": [], "source_sha256": build_rec["source_sha256"], "binary_sha256": build_rec["binary_sha256"],
         "started_at": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
@@ -274,7 +358,9 @@ def run(project_id: str, target: str, build_id: str | None = None, publish_input
             step = _plink("publish_input", f"/tmp/lab_input {int(queue_depth)}")
             record["commands"].append(step)
             if not step["ok"]:
+                record["exit_code"] = step["exit_code"]
                 return _finish(record, folder, observe.read_live_signals, "failed", "publish_input", "INPUT_PUBLISH_FAILED")
+            record["input_published"] = True
         remote = f"{build_rec['remote_path']} {' '.join(app_args)}" + (f" --out {_out_path}" if _out_path else "")
         step = _plink("run_app", remote)
     else:
@@ -283,6 +369,7 @@ def run(project_id: str, target: str, build_id: str | None = None, publish_input
             (io / "queue_depth.txt").write_text(f"{int(queue_depth)}\n", encoding="ascii")
             record["commands"].append({"stage": "publish_input", "argv": ["write", "mock_io/queue_depth.txt"],
                                        "exit_code": 0, "stdout": "", "stderr": "", "ok": True})
+            record["input_published"] = True
         argv = [str(folder / "builds" / build_id / ("conv1_app_mock.exe" if os.name == "nt" else "conv1_app_mock"))]
         argv += app_args + ["--in", str(io / "queue_depth.txt"), "--out", _out_path or str(io / "target_speed_pct.txt")]
         step = _exec("run_app", argv, timeout=30)
@@ -300,22 +387,40 @@ def run(project_id: str, target: str, build_id: str | None = None, publish_input
     if not isinstance(app, dict):
         return _finish(record, folder, reader, "failed", "run_app", "APP_OUTPUT_INVALID" if step["ok"] else "APP_START_FAILED")
     depth = app.get("input_queue_depth")
-    if record["input"]["queue_depth"] is None and isinstance(depth, int) and not isinstance(depth, bool):
-        record["input"]["queue_depth"] = depth  # what the app really read when this run published nothing
+    if isinstance(depth, int) and not isinstance(depth, bool):
+        record["input"]["app_queue_depth"] = depth
+        record["input"]["queue_depth"] = depth
+        req_q = record["input"]["requested_queue_depth"]
+        if req_q is not None:
+            record["input"]["input_match"] = (depth == req_q)
     record["write_ok"] = bool(app.get("write_ok"))
     record["decision"]["target_speed_pct"] = app.get("decision_target_speed_pct")
     if app.get("ok") is True and step["exit_code"] == 0:
+        if record["input"]["input_match"] is False:
+            return _finish(record, folder, reader, "failed", "input_read", "INPUT_MISMATCH")
         return _finish(record, folder, reader, "ok", None, None)
     return _finish(record, folder, reader, "failed", app.get("error_stage") or "run_app", app.get("reason") or "APP_FAILED")
 
 
 def _finish(record: dict, folder: Path, reader, status: str, stage: str | None, reason: str | None) -> dict:
     observed = reader()
+    q_obs = observed["queue_depth"]
     speed = observed["target_speed_pct"]
     decision = record["decision"]["target_speed_pct"]
-    record.update(status=status, error_stage=stage, reason=reason, observed=observed,
-                  # A value in QPP only belongs to this run when this run wrote it and it matches the decision.
-                  value_attributed_to_run=bool(record["write_ok"] and speed["state"] == "VALID" and speed["value"] == decision),
-                  finished_at=time.strftime("%Y-%m-%dT%H:%M:%S%z"))
+    app_q = record["input"].get("app_queue_depth")
+    input_ok = (record["input"].get("input_match") is not False) and (
+        app_q is not None and q_obs["state"] == "VALID" and q_obs["value"] == app_q
+    )
+    record.update(
+        status=status,
+        error_stage=stage,
+        reason=reason,
+        observed=observed,
+        # A value in QPP only belongs to this run when it succeeded, wrote it, and inputs/outputs match.
+        value_attributed_to_run=bool(
+            status == "ok" and record["write_ok"] and input_ok and speed["state"] == "VALID" and speed["value"] == decision
+        ),
+        finished_at=time.strftime("%Y-%m-%dT%H:%M:%S%z"),
+    )
     projects.save_run(record["project_id"], record)
     return record

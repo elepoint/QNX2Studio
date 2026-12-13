@@ -1,8 +1,13 @@
+import fs from "node:fs";
+import path from "node:path";
 import { describe, expect, it } from "vitest";
 import {
   accessBadge,
+  canSendTutorQuestion,
   describeObservation,
+  describeSignalSource,
   diffKinds,
+  formatCompareInput,
   formatValue,
   locateFunction,
   makeGate,
@@ -90,5 +95,42 @@ describe("helpers", () => {
     expect(saveStateLabel({ dirty: false, conflict: false })).toBe("Saved");
     expect(saveStateLabel({ dirty: true, conflict: false })).toBe("Unsaved");
     expect(saveStateLabel({ dirty: true, conflict: true })).toBe("External conflict");
+  });
+});
+
+describe("phase 2 helpers and UI guards", () => {
+  it("never claims your QNX app wrote unconfirmed, disconnected, unpublished, or stale signals", () => {
+    expect(describeSignalSource(obs({ connection: "DISCONNECTED" }), "target_speed_pct")).toBe("\u2014");
+    expect(describeSignalSource(obs({ signals: { queue_depth: sig("UNPUBLISHED"), target_speed_pct: sig("UNPUBLISHED") } }), "queue_depth")).toBe("\u2014");
+    expect(describeSignalSource(obs({ signals: { queue_depth: sig("STALE"), target_speed_pct: sig("STALE") } }), "target_speed_pct")).toBe("\u2014");
+    expect(describeSignalSource(obs({ run_attribution: { status: "OBSERVED_ONLY", run_id: null } }), "target_speed_pct")).toBe("Prior or external value");
+    expect(describeSignalSource(obs({ run_attribution: { status: "OBSERVED_ONLY", run_id: null } }), "queue_depth")).toBe("Source unconfirmed");
+    expect(describeSignalSource(obs({ run_attribution: { status: "RECONNECTED_UNVERIFIED", run_id: null } }), "target_speed_pct")).toBe("Source unconfirmed");
+
+    const confirmed = obs({ run_attribution: { status: "RUN_CONFIRMED", run_id: "run-005" } });
+    expect(describeSignalSource(confirmed, "target_speed_pct", { run_id: "run-005", input_published: true })).toBe("Matches run-005");
+    expect(describeSignalSource(confirmed, "queue_depth", { run_id: "run-005", input_published: true })).toBe("Matches run-005");
+    expect(describeSignalSource(confirmed, "queue_depth", { run_id: "run-005", input_published: false })).toBe("Prior or external value");
+  });
+
+  it("blocks tutor Enter and Ask identically when no key is configured", () => {
+    expect(canSendTutorQuestion({ busy: false, question: "Why?", consent: true, configured: false })).toBe(false);
+    expect(canSendTutorQuestion({ busy: false, question: "Why?", consent: false, configured: true })).toBe(false);
+    expect(canSendTutorQuestion({ busy: false, question: "   ", consent: true, configured: true })).toBe(false);
+    expect(canSendTutorQuestion({ busy: true, question: "Why?", consent: true, configured: true })).toBe(false);
+    expect(canSendTutorQuestion({ busy: false, question: "Why?", consent: true, configured: true })).toBe(true);
+  });
+
+  it("formats comparison inputs with requested vs app confirmation status", () => {
+    expect(formatCompareInput({ requested_input: 11, app_input: 11, input_match: true })).toBe("11 (confirmed)");
+    expect(formatCompareInput({ requested_input: 11, app_input: 10, input_match: false })).toBe("req 11 / app 10 (mismatch)");
+    expect(formatCompareInput({ requested_input: 11, app_input: null, input_match: null })).toBe("req 11 / app unconfirmed");
+    expect(formatCompareInput({ requested_input: null, app_input: 4, input_match: null })).toBe("4 (app read, not published)");
+  });
+
+  it("keeps tutor chip readable while preserving global chip styles", () => {
+    const css = fs.readFileSync(path.resolve(__dirname, "styles.css"), "utf8");
+    expect(css).toMatch(/\.chip\s*\{\s*background:\s*#1b3646/);
+    expect(css).toMatch(/\.tutor\s+\.chip\s*\{[^}]*background:\s*transparent;[^}]*border:\s*1px solid #1b3646;[^}]*color:\s*var\(--ink\);/);
   });
 });

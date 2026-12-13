@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
+import { canSendTutorQuestion } from "./studioUtils.js";
 
 const PROVIDERS = { gemini: "Gemini", openai: "OpenAI", anthropic: "Anthropic" };
 
@@ -47,12 +48,18 @@ export default function TutorPanel({ projectId, target, runId, consent, onConsen
   useEffect(() => { load(); return () => abort.current?.abort(); }, [load]);
 
   useEffect(() => {
+    let cancelled = false;
     const token = scope.current;
     call(`/projects/${projectId}/tutor/context?target=${target}${runId ? `&run_id=${runId}` : ""}`)
-      .then((p) => token === scope.current && setPreview(p)).catch(() => {});
+      .then((p) => { if (!cancelled && token === scope.current) setPreview(p); }).catch(() => {});
+    return () => { cancelled = true; };
   }, [projectId, target, runId]);
 
+  const info = keys[provider];
+  const canAsk = canSendTutorQuestion({ busy, question, consent, configured: !!info?.configured });
+
   async function send() {
+    if (!canAsk) return;
     const token = scope.current;
     setBusy(true); setError(null);
     try {
@@ -82,7 +89,6 @@ export default function TutorPanel({ projectId, target, runId, consent, onConsen
     catch (e) { setError(e.body?.reason ?? e.message); }
   }
 
-  const info = keys[provider];
   return (
     <section className="panel tutor">
       <h2>AI tutor <small>optional &middot; read only</small></h2>
@@ -126,8 +132,8 @@ export default function TutorPanel({ projectId, target, runId, consent, onConsen
       {error && <p className="warn-text" role="alert">{error}</p>}
       <div className="row">
         <input className="grow" value={question} maxLength={2000} placeholder={runId ? `Ask about ${runId}` : "Ask about the observed values"}
-          onChange={(e) => setQuestion(e.target.value)} onKeyDown={(e) => e.key === "Enter" && question.trim() && !busy && consent && send()} />
-        <button disabled={busy || !question.trim() || !consent || !info?.configured} onClick={send}>Ask</button>
+          onChange={(e) => setQuestion(e.target.value)} onKeyDown={(e) => e.key === "Enter" && canAsk && send()} />
+        <button disabled={!canAsk} onClick={send}>Ask</button>
       </div>
       {!consent && <p className="note">Turn on the permission above to enable questions. The lab works fully without this panel.</p>}
     </section>

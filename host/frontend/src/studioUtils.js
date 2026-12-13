@@ -80,3 +80,35 @@ export function saveStateLabel({ dirty, conflict }) {
   if (conflict) return "External conflict";
   return dirty ? "Unsaved" : "Saved";
 }
+
+export function describeSignalSource(observation, signalKey, linkedRun = null) {
+  if (!observation || observation.connection !== "CONNECTED") return "\u2014";
+  const sig = observation.signals?.[signalKey];
+  if (!sig || sig.state !== "VALID") return "\u2014";
+  const attr = observation.run_attribution ?? {};
+  if (attr.status === "RECONNECTED_UNVERIFIED") return "Source unconfirmed";
+  if (attr.status === "RUN_CONFIRMED" && attr.run_id) {
+    if (signalKey === "target_speed_pct") return `Matches ${attr.run_id}`;
+    if (signalKey === "queue_depth") {
+      return linkedRun?.input_published === false ? "Prior or external value" : `Matches ${attr.run_id}`;
+    }
+  }
+  return signalKey === "target_speed_pct" ? "Prior or external value" : "Source unconfirmed";
+}
+
+export function canSendTutorQuestion({ busy, question, consent, configured }) {
+  return Boolean(!busy && String(question || "").trim() && consent && configured);
+}
+
+export function formatCompareInput(side) {
+  if (!side) return "\u2014";
+  const app = side.app_input;
+  const req = side.requested_input;
+  if (app !== null && app !== undefined) {
+    if (side.input_match === false) return `req ${req ?? "\u2014"} / app ${app} (mismatch)`;
+    if (req === null || req === undefined) return `${app} (app read, not published)`;
+    return `${app} (confirmed)`;
+  }
+  if (req !== null && req !== undefined) return `req ${req} / app unconfirmed`;
+  return "\u2014";
+}

@@ -38,10 +38,12 @@ static int safe_id(const char *s)
     return 1;
 }
 
-static int fail(int code, const char *stage, const char *reason, int has_target, unsigned target)
+static int fail(int code, const char *stage, const char *reason, int has_input, unsigned queue_depth,
+                int has_target, unsigned target)
 {
     printf("{\"ok\":false,\"run_id\":\"%s\",\"build_id\":\"%s\",\"error_stage\":\"%s\","
            "\"reason\":\"%s\"", run_id, build_id, stage, reason);
+    if (has_input) printf(",\"input_queue_depth\":%u", queue_depth);
     if (has_target) printf(",\"decision_target_speed_pct\":%u", target);
     printf(",\"write_ok\":false}\n");
     return code;
@@ -98,14 +100,14 @@ int main(int argc, char **argv)
     }
 
     char text[64];
-    if (read_text(in_path, text, sizeof text) != 0) return fail(2, "input_read", "INPUT_READ_FAILED", 0, 0);
-    if (text[0] == '\0') return fail(2, "input_read", "INPUT_UNPUBLISHED", 0, 0);
+    if (read_text(in_path, text, sizeof text) != 0) return fail(2, "input_read", "INPUT_READ_FAILED", 0, 0, 0, 0);
+    if (text[0] == '\0') return fail(2, "input_read", "INPUT_UNPUBLISHED", 0, 0, 0, 0);
 
     unsigned queue_depth = 0;
-    if (!parse_queue(text, &queue_depth)) return fail(3, "input_validate", "INVALID_INPUT", 0, 0);
+    if (!parse_queue(text, &queue_depth)) return fail(3, "input_validate", "INVALID_INPUT", 0, 0, 0, 0);
 
     unsigned target = choose_speed_pct(queue_depth);
-    if (target > SPEED_MAX) return fail(4, "decision", "OUTPUT_OUT_OF_RANGE", 1, target);
+    if (target > SPEED_MAX) return fail(4, "decision", "OUTPUT_OUT_OF_RANGE", 1, queue_depth, 1, target);
 
     int flags = O_WRONLY | O_BINARY;
 #ifdef QNX2STUDIO_MOCK_IO
@@ -114,10 +116,10 @@ int main(int argc, char **argv)
     char line[16];
     int len = snprintf(line, sizeof line, "%u\n", target);
     int fd = open(out_path, flags, 0666);
-    if (fd < 0) return fail(5, "output_write", "WRITE_FAILED", 1, target);
+    if (fd < 0) return fail(5, "output_write", "WRITE_FAILED", 1, queue_depth, 1, target);
     ssize_t w = write(fd, line, (size_t)len);
     close(fd);
-    if (w != len) return fail(5, "output_write", "WRITE_FAILED", 1, target);
+    if (w != len) return fail(5, "output_write", "WRITE_FAILED", 1, queue_depth, 1, target);
 
     char observed[64];
     if (read_text(out_path, observed, sizeof observed) != 0) observed[0] = '\0';

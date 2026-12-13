@@ -55,6 +55,7 @@ tr.sel { background: #eaf4fa; }
 .modal-box { background: #fff; padding: 18px; border-radius: 8px; display: grid; gap: 8px; min-width: 280px; }
 @media (max-width: 900px) { .work { grid-template-columns: 1fr; } }
 .tutor .note { color: var(--muted); font-size: 13px; margin: 4px 0; }
+.tutor .chip { background: transparent; border: 1px solid #1b3646; color: var(--ink); }
 .chat { list-style: none; padding: 0; margin: 8px 0; max-height: 260px; overflow: auto; }
 .chat li { border-bottom: 1px solid var(--line); padding: 6px 0; }
 .chat li.user strong { color: var(--accent); }

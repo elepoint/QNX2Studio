@@ -2,8 +2,8 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import DrawingCanvas from "./DrawingCanvas.jsx";
 import TutorPanel from "./TutorPanel.jsx";
 import {
-  TARGETS, accessBadge, describeObservation, diffKinds, formatValue, locateFunction,
-  makeGate, parseQueue, runsForTarget, saveStateLabel,
+  TARGETS, accessBadge, describeObservation, describeSignalSource, diffKinds, formatCompareInput,
+  formatValue, locateFunction, makeGate, parseQueue, runsForTarget, saveStateLabel,
 } from "./studioUtils.js";
 
 async function api(path, options = {}) {
@@ -42,12 +42,20 @@ export default function App() {
   const [message, setMessage] = useState(null);
   const [busy, setBusy] = useState(false);
   const [pending, setPending] = useState(null);
+  const [openSeq, setOpenSeq] = useState(0);
   const gate = useRef(makeGate());
+  const explainGate = useRef(makeGate());
+  const compareGate = useRef(makeGate());
+  const obsGate = useRef(makeGate());
+  const loadGate = useRef(makeGate());
   const scope = useRef(0);
 
   // A selected run only counts for the project and target it was chosen under.
   const selectedRun = selection && selection.target === target && selection.project === project?.project_id ? selection.id : null;
-  const setSelectedRun = (id) => setSelection(id ? { target, project: project?.project_id, id } : null);
+  const setSelectedRun = useCallback(
+    (id) => setSelection(id ? { target, project: project?.project_id, id } : null),
+    [target, project?.project_id],
+  );
 
   const dirty = source !== null && text !== source.content;
   const projectId = project?.project_id;
@@ -65,21 +73,30 @@ export default function App() {
 
   const refreshObservation = useCallback(async () => {
     if (!projectId) return;
-    const token = scope.current;
+    const scopeToken = scope.current;
+    const reqToken = obsGate.current.next();
     try {
       const obs = await api(`/observe/conv1?project_id=${projectId}&target=${target}`);
-      guarded(token, setObservation)(obs);
-    } catch (e) { guarded(token, () => setMessage(`Observation failed: ${e.message}`))(); }
-  }, [projectId, target, guarded]);
+      if (gate.current.isCurrent(scopeToken) && obsGate.current.isCurrent(reqToken)) setObservation(obs);
+    } catch (e) {
+      if (gate.current.isCurrent(scopeToken) && obsGate.current.isCurrent(reqToken)) {
+        setMessage(`Observation failed: ${e.message}`);
+      }
+    }
+  }, [projectId, target]);
 
   const refreshExplain = useCallback(async (runId) => {
     if (!projectId) return;
-    const token = scope.current;
+    const scopeToken = scope.current;
+    const reqToken = explainGate.current.next();
     try {
       const qs = `target=${target}${runId ? `&run_id=${runId}` : ""}`;
-      guarded(token, setExplanation)(await api(`/projects/${projectId}/explain?${qs}`));
-    } catch (e) { guarded(token, () => setExplanation(null))(); }
-  }, [projectId, target, guarded]);
+      const data = await api(`/projects/${projectId}/explain?${qs}`);
+      if (gate.current.isCurrent(scopeToken) && explainGate.current.isCurrent(reqToken)) setExplanation(data);
+    } catch (e) {
+      if (gate.current.isCurrent(scopeToken) && explainGate.current.isCurrent(reqToken)) setExplanation(null);
+    }
+  }, [projectId, target]);
 
   useEffect(() => {
     api("/templates").then(setTemplates).catch(() => {});
@@ -89,20 +106,24 @@ export default function App() {
 
   useEffect(() => {
     scope.current = gate.current.next();
-    setObservation(null); setExplanation(null); setSelectedRun(null); setComparison(null); setCmpA(null); setCmpB(null);
+    explainGate.current.next();
+    compareGate.current.next();
+    obsGate.current.next();
+    setBusy(false);
+    setObservation(null); setExplanation(null); setSelection(null); setComparison(null); setCmpA(null); setCmpB(null); setEvidence(null);
     if (projectId) {
       refreshProject(projectId, target, scope.current);
     }
-  }, [projectId, target, refreshProject]);
+  }, [projectId, target, openSeq, refreshProject]);
 
   useEffect(() => {
     if (!projectId) return undefined;
     refreshObservation();
     const timer = setInterval(refreshObservation, 3000);
     return () => clearInterval(timer);
-  }, [projectId, target, refreshObservation]);
+  }, [projectId, target, openSeq, refreshObservation]);
 
-  useEffect(() => { refreshExplain(selectedRun); }, [refreshExplain, selectedRun, runs.length]);
+  useEffect(() => { refreshExplain(selectedRun); }, [refreshExplain, selectedRun, runs.length, openSeq]);
 
   useEffect(() => {
     if (!projectId) { setDrawing(null); return; }
@@ -111,10 +132,18 @@ export default function App() {
   }, [projectId, guarded]);
 
   async function loadProject(id) {
-    const [p, s] = await Promise.all([api(`/projects/${id}`), api(`/projects/${id}/source`)]);
-    setProject(p); setRuns(p.runs ?? []); setSource(s); setText(s.content); setConflict(null); setMessage(null); setEvidence(null);
-    setView("work");
-    if (id === projectId) refreshObservation();
+    const loadToken = loadGate.current.next();
+    try {
+      const [p, s] = await Promise.all([api(`/projects/${id}`), api(`/projects/${id}/source`)]);
+      if (!loadGate.current.isCurrent(loadToken)) return;
+      setProject(p); setRuns(p.runs ?? []); setSource(s); setText(s.content); setConflict(null); setMessage(null);
+      setEvidence(null); setSelection(null); setCmpA(null); setCmpB(null); setComparison(null);
+      setExplanation(null); setObservation(null);
+      setOpenSeq((n) => n + 1);
+      setView("work");
+    } catch (e) {
+      if (loadGate.current.isCurrent(loadToken)) setMessage(`Could not load project: ${e.message}`);
+    }
   }
 
   function leaveGuard(action) {
@@ -152,41 +181,78 @@ export default function App() {
 
   async function buildDeploy() {
     if (dirty && !(await save())) return;
+    const scopeToken = scope.current;
     setBusy(true); setMessage(`Building for ${target} ...`);
     try {
       const build = await api(`/projects/${projectId}/build`, { method: "POST", body: { target } });
+      if (!gate.current.isCurrent(scopeToken)) return;
       setEvidence({ kind: "build", record: build });
       setMessage(build.status === "ready" ? `Build ${build.build_id} is ready on ${target}.`
         : `Build ${build.build_id} failed at ${build.failed_stage}. No older binary will be run.`);
-      await refreshProject(projectId, target, scope.current);
+      await refreshProject(projectId, target, scopeToken);
     } catch (e) {
-      setMessage(e.body?.reason === "INCOMPLETE_STARTER" ? e.body.hint : `Build refused: ${e.body?.reason ?? e.message}`);
+      if (gate.current.isCurrent(scopeToken)) {
+        setMessage(e.body?.reason === "INCOMPLETE_STARTER" ? e.body.hint : `Build refused: ${e.body?.reason ?? e.message}`);
+      }
+    } finally {
+      if (gate.current.isCurrent(scopeToken)) setBusy(false);
     }
-    setBusy(false);
   }
 
   async function publishAndRun() {
     const depth = parseQueue(queueText);
     if (depth === null) { setMessage("Queue depth must be a whole number from 0 to 20."); return; }
+    const scopeToken = scope.current;
     setBusy(true); setMessage(`Publishing ${depth} and running on ${target} ...`);
     try {
       const run = await api(`/projects/${projectId}/run`, { method: "POST", body: { target, publish_input: true, queue_depth: depth } });
+      if (!gate.current.isCurrent(scopeToken)) return;
       setEvidence({ kind: "run", record: run });
       setSelectedRun(run.run_id);
       setMessage(run.status === "ok" ? `Run ${run.run_id}: target ${run.decision.target_speed_pct}%.`
-        : `Run ${run.run_id} failed at ${run.error_stage}: ${run.reason}.`);
-      await refreshProject(projectId, target, scope.current);
+        : `Run ${run.run_id} failed at ${run.error_stage}: ${run.reason}${run.exit_code !== null && run.exit_code !== undefined ? ` (exit ${run.exit_code})` : ""}.`);
+      await refreshProject(projectId, target, scopeToken);
       refreshObservation();
     } catch (e) {
-      setMessage(`Run refused: ${e.body?.reason ?? e.message}${e.body?.failed_stage ? ` (${e.body.failed_stage})` : ""}`);
+      if (gate.current.isCurrent(scopeToken)) {
+        const hint = e.body?.hint ? ` — ${e.body.hint}` : "";
+        setMessage(`Run refused: ${e.body?.reason ?? e.message}${e.body?.failed_stage ? ` (${e.body.failed_stage})` : ""}${hint}`);
+      }
+    } finally {
+      if (gate.current.isCurrent(scopeToken)) setBusy(false);
     }
-    setBusy(false);
+  }
+
+  function selectRun(run) {
+    setSelectedRun(run.run_id);
+    setEvidence({ kind: "run", record: run });
+  }
+
+  function pickCompareA(id) {
+    setCmpA(id);
+    setComparison(null);
+    compareGate.current.next();
+  }
+
+  function pickCompareB(id) {
+    setCmpB(id);
+    setComparison(null);
+    compareGate.current.next();
   }
 
   async function compare() {
     if (!cmpA || !cmpB) return;
-    try { setComparison(await api(`/projects/${projectId}/compare?run_a=${cmpA}&run_b=${cmpB}`)); }
-    catch (e) { setComparison(null); setMessage(`Compare refused: ${e.body?.reason ?? e.message}`); }
+    const scopeToken = scope.current;
+    const reqToken = compareGate.current.next();
+    try {
+      const data = await api(`/projects/${projectId}/compare?run_a=${cmpA}&run_b=${cmpB}`);
+      if (gate.current.isCurrent(scopeToken) && compareGate.current.isCurrent(reqToken)) setComparison(data);
+    } catch (e) {
+      if (gate.current.isCurrent(scopeToken) && compareGate.current.isCurrent(reqToken)) {
+        setComparison(null);
+        setMessage(`Compare refused: ${e.body?.reason ?? e.message}`);
+      }
+    }
   }
 
   function switchTarget(next) {
@@ -315,7 +381,7 @@ export default function App() {
           <section className="panel board">
             <h2>Conv1 <small className={`tone-${status.tone}`}>{status.text}</small></h2>
             <DrawingCanvas drawing={drawing} observation={observation} selected={selected} onSelect={() => setSelected(true)} />
-            {selected && <Inspector observation={observation} where={where} project={project} />}
+            {selected && <Inspector observation={observation} where={where} project={project} runs={tRuns} />}
           </section>
 
           <section className="panel explain">
@@ -334,13 +400,21 @@ export default function App() {
                 <tbody>
                   {tRuns.map((r) => (
                     <tr key={r.run_id} className={selectedRun === r.run_id ? "sel" : ""}>
-                      <td>{r.run_id}</td><td>{r.build_id}</td><td>{r.input.queue_depth ?? "\u2014"}</td>
+                      <td>{r.run_id}</td><td>{r.build_id}</td><td>{
+                        r.input?.input_match === false
+                          ? `${r.input.requested_queue_depth}\u2192${r.input.app_queue_depth}`
+                          : (r.input?.app_queue_depth ?? (
+                            r.input?.requested_queue_depth !== null && r.input?.requested_queue_depth !== undefined
+                              ? `${r.input.requested_queue_depth} (req)`
+                              : (r.input?.queue_depth ?? "\u2014")
+                          ))
+                      }</td>
                       <td>{r.decision.target_speed_pct ?? "\u2014"}</td><td>{String(r.write_ok)}</td>
                       <td>{r.status}{r.reason ? ` (${r.reason})` : ""}</td>
                       <td>
-                        <button onClick={() => setSelectedRun(r.run_id)}>Explain</button>
-                        <button className={cmpA === r.run_id ? "on" : ""} onClick={() => setCmpA(r.run_id)}>A</button>
-                        <button className={cmpB === r.run_id ? "on" : ""} onClick={() => setCmpB(r.run_id)}>B</button>
+                        <button onClick={() => selectRun(r)}>Explain</button>
+                        <button className={cmpA === r.run_id ? "on" : ""} onClick={() => pickCompareA(r.run_id)}>A</button>
+                        <button className={cmpB === r.run_id ? "on" : ""} onClick={() => pickCompareB(r.run_id)}>B</button>
                       </td>
                     </tr>
                   ))}
@@ -356,16 +430,18 @@ export default function App() {
   );
 }
 
-function Inspector({ observation, where, project }) {
+function Inspector({ observation, where, project, runs }) {
   const s = observation?.signals;
+  const linkedRunId = observation?.run_attribution?.run_id;
+  const linkedRun = linkedRunId ? (runs ?? []).find((r) => r.run_id === linkedRunId) ?? null : null;
   const rows = [
-    ["QueueDepth", s?.queue_depth, "items", "lab_input tool"],
-    ["TargetSpeedPct", s?.target_speed_pct, "%", "your QNX app"],
+    ["QueueDepth", s?.queue_depth, "items", describeSignalSource(observation, "queue_depth", linkedRun)],
+    ["TargetSpeedPct", s?.target_speed_pct, "%", describeSignalSource(observation, "target_speed_pct", linkedRun)],
   ];
   return (
     <div className="inspector">
       <table>
-        <thead><tr><th>Signal</th><th>Path</th><th>Value</th><th>State</th><th>Written by</th></tr></thead>
+        <thead><tr><th>Signal</th><th>Path</th><th>Value</th><th>State</th><th>Linked run</th></tr></thead>
         <tbody>
           {rows.map(([name, sig, unit, who]) => (
             <tr key={name}>
@@ -384,9 +460,11 @@ function Inspector({ observation, where, project }) {
 }
 
 function Explanation({ data }) {
+  const exitText = data.exit_code !== null && data.exit_code !== undefined ? ` · exit ${data.exit_code}` : "";
+  const reasonText = data.reason ? ` · ${data.reason}${data.error_stage ? ` (${data.error_stage})` : ""}` : "";
   return (
     <div>
-      <p><strong>{data.headline}</strong></p>
+      <p><strong>{data.headline}</strong>{data.mode === "RUN_EVIDENCE" ? <small>{exitText}{reasonText}</small> : null}</p>
       <ol className="steps">
         {data.steps.map((s) => (
           <li key={s.key}>
@@ -399,7 +477,13 @@ function Explanation({ data }) {
                 <small>build {data.build_id} &middot; lines {s.function.start_line}-{s.function.end_line} &middot; binary {s.binary_sha256?.slice(0, 12)}</small>
               </>
             )}
-            {s.verdict && <p>Verdict: <strong>{s.verdict}</strong>{s.current_value_note ? ` - ${s.current_value_note}` : ""}</p>}
+            {s.verdict && (
+              <p>
+                Verdict: <strong>{s.verdict}</strong>
+                {s.exit_code !== null && s.exit_code !== undefined ? ` (exit ${s.exit_code})` : ""}
+                {s.current_value_note ? ` - ${s.current_value_note}` : ""}
+              </p>
+            )}
             {s.inputs?.length > 0 && <p>Try inputs: {s.inputs.join(", ")}</p>}
           </li>
         ))}
@@ -415,6 +499,8 @@ function EvidenceView({ evidence }) {
       <p>
         {evidence.kind === "build" ? `build ${r.build_id}` : `run ${r.run_id} (build ${r.build_id})`} on {r.target}
         {" \u00b7 "}{r.status}
+        {evidence.kind === "run" && r.exit_code !== null && r.exit_code !== undefined ? ` \u00b7 exit ${r.exit_code}` : ""}
+        {evidence.kind === "run" && r.reason ? ` \u00b7 ${r.reason}${r.error_stage ? ` (${r.error_stage})` : ""}` : ""}
       </p>
       <p><small>source sha256 {r.source_sha256}<br />binary sha256 {r.binary_sha256 ?? "\u2014"}
         {r.remote_path ? <><br />guest path {r.remote_path}</> : null}</small></p>
@@ -431,10 +517,20 @@ function EvidenceView({ evidence }) {
 }
 
 function Comparison({ data }) {
+  const fmtFail = (side) => (side.reason ? `${side.reason}${side.error_stage ? ` (${side.error_stage})` : ""}` : "\u2014");
+  const fmtRaw = (v) => (v !== null && v !== undefined && v !== "" ? v : "\u2014");
+  const fmtObs = (side) => `Target: ${fmtRaw(side.observed)}, Queue: ${fmtRaw(side.observed_queue_depth)}`;
   const rows = [
-    ["Run", data.a.run_id, data.b.run_id], ["Build", data.a.build_id, data.b.build_id],
-    ["Input", data.a.input, data.b.input], ["Decision %", data.a.decision, data.b.decision],
-    ["write_ok", String(data.a.write_ok), String(data.b.write_ok)], ["QPP re-read", data.a.observed, data.b.observed],
+    ["Run", data.a.run_id, data.b.run_id],
+    ["Build", data.a.build_id, data.b.build_id],
+    ["Status", data.a.status, data.b.status],
+    ["Exit code", data.a.exit_code, data.b.exit_code],
+    ["Failure", fmtFail(data.a), fmtFail(data.b)],
+    ["Input", formatCompareInput(data.a), formatCompareInput(data.b)],
+    ["Decision %", data.a.decision, data.b.decision],
+    ["write_ok", String(data.a.write_ok), String(data.b.write_ok)],
+    ["QPP re-read", fmtObs(data.a), fmtObs(data.b)],
+    ["Attribution", data.a.attribution_note ?? String(data.a.attributed), data.b.attribution_note ?? String(data.b.attributed)],
     ["Binary", data.a.binary_sha256?.slice(0, 12), data.b.binary_sha256?.slice(0, 12)],
   ];
   return (

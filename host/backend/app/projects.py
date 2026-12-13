@@ -26,6 +26,31 @@ STARTER_MARKER = "QNX2STUDIO_STARTER_TODO"
 MAX_SOURCE_BYTES = 64 * 1024
 ID_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,63}$")
 lock = RLock()
+# In-memory registry of the latest attributed run in this backend session.
+# Keyed globally for shared LIVE_QNX and per-project for isolated MOCK_QNX.
+_session_runs: dict[tuple[str, str | None], dict] = {}
+
+
+def session_key(project_id: str, target: str) -> tuple[str, str | None]:
+    return ("LIVE_QNX", None) if target == "LIVE_QNX" else (target, project_id)
+
+
+def get_session_run(project_id: str, target: str) -> dict | None:
+    with lock:
+        rec = _session_runs.get(session_key(project_id, target))
+        return dict(rec) if rec else None
+
+
+def invalidate_session_run(project_id: str, target: str, reason: str,
+                           expected_run: tuple[str, str] | None = None) -> None:
+    with lock:
+        rec = _session_runs.get(session_key(project_id, target))
+        if rec is None:
+            return
+        if expected_run is not None and (rec["project_id"], rec["run_id"]) != expected_run:
+            return
+        rec["invalidated"] = True
+        rec["invalidate_reason"] = reason
 
 
 class ProjectError(Exception):
@@ -224,6 +249,25 @@ def get_build(project_id: str, build_id: str) -> dict:
 def save_run(project_id: str, record: dict) -> None:
     _write_json(project_dir(project_id) / "runs" / f"{record['run_id']}.json", record)
     update_meta(project_id)
+    target = record.get("target")
+    if target in ("LIVE_QNX", "MOCK_QNX"):
+        key = session_key(project_id, target)
+        inp = record.get("input") or {}
+        with lock:
+            if record.get("status") == "ok" and record.get("value_attributed_to_run") and inp.get("input_match") is not False:
+                app_q = inp["app_queue_depth"] if "app_queue_depth" in inp else inp.get("queue_depth")
+                _session_runs[key] = {
+                    "project_id": project_id,
+                    "run_id": record["run_id"],
+                    "build_id": record["build_id"],
+                    "queue_depth": app_q,
+                    "target_speed_pct": (record.get("decision") or {}).get("target_speed_pct"),
+                    "input_published": record.get("input_published"),
+                    "invalidated": False,
+                    "invalidate_reason": None,
+                }
+            else:
+                _session_runs.pop(key, None)
 
 
 def list_runs(project_id: str) -> list[dict]:

@@ -219,3 +219,135 @@ def test_f3_app_rejects_an_unpaired_argument(runtime):
     base = ["--run-id", "run-001", "--build-id", "build-001"]
     for extra in (["--extra"], ["--out"], ["--in", "x", "--out"]):
         assert subprocess.run([str(exe), *base, *extra], capture_output=True, timeout=10).returncode == 64
+
+
+def test_exit4_vs_exit5_and_unpublished_failure_records_app_input(runtime):
+    client = make_client()
+    pid = new_project(client)
+    write_source(client, pid, "unsigned choose_speed_pct(unsigned q) { return q * 10u; }\n")
+    b = build(client, pid)
+    assert run(client, pid, 10, build_id=b["build_id"]).json()["observed"]["target_speed_pct"]["value"] == 100
+
+    # exit 4: app range-check skip (OUTPUT_OUT_OF_RANGE at decision)
+    r4 = run(client, pid, 11, build_id=b["build_id"]).json()
+    assert r4["status"] == "failed" and r4["exit_code"] == 4
+    assert r4["error_stage"] == "decision" and r4["reason"] == "OUTPUT_OUT_OF_RANGE"
+    assert r4["write_ok"] is False and r4["decision"]["target_speed_pct"] == 110
+    assert r4["input"]["requested_queue_depth"] == 11 and r4["input"]["app_queue_depth"] == 11
+    assert r4["input"]["input_match"] is True and r4["observed"]["target_speed_pct"]["value"] == 100
+
+    # publish_input=False + exit 4 still records actual app_queue_depth (11)
+    r4_unpub = client.post(f"/api/projects/{pid}/run", json={"target": MOCK, "publish_input": False}).json()
+    assert r4_unpub["status"] == "failed" and r4_unpub["exit_code"] == 4
+    assert r4_unpub["input_published"] is False and r4_unpub["input"]["requested_queue_depth"] is None
+    assert r4_unpub["input"]["app_queue_depth"] == 11 and r4_unpub["input"]["queue_depth"] == 11
+
+    # exit 5: output write failure (WRITE_FAILED at output_write)
+    from app import runner
+    r5 = runner.run(pid, MOCK, b["build_id"], True, 9, _out_path="/nonexistent_dir/out.txt")
+    assert r5["status"] == "failed" and r5["exit_code"] == 5
+    assert r5["error_stage"] == "output_write" and r5["reason"] == "WRITE_FAILED"
+    assert r5["input"]["app_queue_depth"] == 9 and r5["decision"]["target_speed_pct"] == 90
+
+
+def test_input_publish_and_app_start_failures_and_input_mismatch(runtime, monkeypatch):
+    client = make_client()
+    pid = new_project(client)
+    write_source(client, pid, SRC_A)
+    b = build(client, pid)
+    from app import observe, projects, runner
+
+    # Case 1: LIVE input publish fails -> input_published=False, app never ran
+    live_b = {**b, "build_id": "build-002", "target": "LIVE_QNX",
+              "remote_path": f"/tmp/qnx2studio/{pid}/build-002/conv1_app"}
+    projects.save_build(pid, live_b, SRC_A)
+
+    def fake_plink(stage, remote, timeout=30):
+        if stage == "preflight":
+            return {"stage": stage, "argv": ["plink"], "exit_code": 0,
+                    "stdout": "PROBE_OK\nTOOL_LAB_INPUT=1\nTOOL_QPP=1\nTOOL_ADAPTOR=1\nAPP_BIN=1\nSVC_QPP=1\nSVC_ADAPTOR=1\n",
+                    "stderr": "", "ok": True, "seconds": 0}
+        return {"stage": stage, "argv": ["plink", remote], "exit_code": 3, "stdout": "", "stderr": "open failed", "ok": False, "seconds": 0}
+
+    monkeypatch.setattr(runner, "_plink", fake_plink)
+    monkeypatch.setattr(observe, "read_live_signals", lambda: {
+        "connection": "CONNECTED", "observed_at": "t", "access_mode": "OBSERVE",
+        "queue_depth": {"state": "UNPUBLISHED", "raw": "", "value": None, "path": observe.QUEUE_PATH},
+        "target_speed_pct": {"state": "UNPUBLISHED", "raw": "", "value": None, "path": observe.SPEED_PATH},
+    })
+    pub_fail = run(client, pid, 4, target="LIVE_QNX", build_id="build-002").json()
+    assert pub_fail["status"] == "failed" and pub_fail["reason"] == "INPUT_PUBLISH_FAILED"
+    assert pub_fail["input_published"] is False and pub_fail["input"]["app_queue_depth"] is None
+
+    # Case 2: MOCK app start failure
+    def fail_exec(stage, argv, *, env=None, cwd=None, timeout=60):
+        return {"stage": stage, "argv": argv, "exit_code": 127, "stdout": "", "stderr": "missing", "ok": False, "seconds": 0}
+
+    monkeypatch.setattr(runner, "_exec", fail_exec)
+    start_fail = run(client, pid, 4, build_id=b["build_id"]).json()
+    assert start_fail["status"] == "failed" and start_fail["reason"] == "APP_START_FAILED"
+    assert start_fail["input_published"] is True and start_fail["input"]["app_queue_depth"] is None
+
+    # Case 3 (Astra #1-A): requested 11, app reports reading 10, write_ok=True, QPP has 11/100
+    def mismatch_exec(stage, argv, *, env=None, cwd=None, timeout=60):
+        io = observe.mock_io_dir(projects.project_dir(pid))
+        (io / "target_speed_pct.txt").write_text("100\n", encoding="ascii")
+        line = '{"ok":true,"run_id":"x","build_id":"b","input_queue_depth":10,"decision_target_speed_pct":100,"write_ok":true,"observed_target_speed_pct":"100"}'
+        return {"stage": stage, "argv": argv, "exit_code": 0, "stdout": line, "stderr": "", "ok": True, "seconds": 0}
+
+    monkeypatch.setattr(runner, "_exec", mismatch_exec)
+    mis = run(client, pid, 11, build_id=b["build_id"]).json()
+    assert mis["status"] == "failed" and mis["reason"] == "INPUT_MISMATCH" and mis["write_ok"] is True
+    assert mis["input"]["requested_queue_depth"] == 11 and mis["input"]["app_queue_depth"] == 10
+    assert mis["input"]["input_match"] is False and mis["value_attributed_to_run"] is False
+
+
+def test_live_preflight_blocks_missing_binary_tools_unreachable_without_publishing(runtime, monkeypatch):
+    client = make_client()
+    pid = new_project(client)
+    write_source(client, pid, SRC_A)
+    from app import projects, runner
+    live_b = {
+        "build_id": "build-001", "project_id": pid, "target": "LIVE_QNX", "status": "ready",
+        "failed_stage": None, "source_sha256": "a" * 64, "binary_sha256": "b" * 64, "binary_size": 10,
+        "remote_path": f"/tmp/qnx2studio/{pid}/build-001/conv1_app", "commands": [], "created_at": "t",
+    }
+    projects.save_build(pid, live_b, SRC_A)
+    called_stages = []
+
+    def make_plink(probe_out):
+        def fake_plink(stage, remote, timeout=30):
+            called_stages.append(stage)
+            return {"stage": stage, "argv": ["plink"], "exit_code": 0 if probe_out else 1,
+                    "stdout": probe_out, "stderr": "", "ok": bool(probe_out), "seconds": 0}
+        return fake_plink
+
+    # Missing user app binary
+    monkeypatch.setattr(runner, "_plink", make_plink(
+        "PROBE_OK\nTOOL_LAB_INPUT=1\nTOOL_QPP=1\nTOOL_ADAPTOR=1\nAPP_BIN=0\nSVC_QPP=1\nSVC_ADAPTOR=1\n"))
+    r = run(client, pid, 5, target="LIVE_QNX")
+    assert r.status_code == 409 and r.json()["reason"] == "GUEST_BINARY_MISSING"
+    assert "Build & Deploy" in r.json()["hint"]
+    assert called_stages == ["preflight"] and client.get(f"/api/projects/{pid}/runs").json() == []
+
+    # Missing guest common tools
+    called_stages.clear()
+    monkeypatch.setattr(runner, "_plink", make_plink(
+        "PROBE_OK\nTOOL_LAB_INPUT=0\nTOOL_QPP=1\nTOOL_ADAPTOR=1\nAPP_BIN=1\nSVC_QPP=1\nSVC_ADAPTOR=1\n"))
+    r = run(client, pid, 5, target="LIVE_QNX")
+    assert r.status_code == 409 and r.json()["reason"] == "GUEST_TOOLS_MISSING"
+    assert "/tmp/lab_input" in r.json()["missing_tools"] and "deploy_qnx.ps1" in r.json()["hint"]
+    assert called_stages == ["preflight"] and client.get(f"/api/projects/{pid}/runs").json() == []
+
+    # Guest services stopped
+    monkeypatch.setattr(runner, "_plink", make_plink(
+        "PROBE_OK\nTOOL_LAB_INPUT=1\nTOOL_QPP=1\nTOOL_ADAPTOR=1\nAPP_BIN=1\nSVC_QPP=0\nSVC_ADAPTOR=0\n"))
+    r = run(client, pid, 5, target="LIVE_QNX")
+    assert r.status_code == 503 and r.json()["reason"] == "GUEST_SERVICES_STOPPED"
+    assert "guest_services.ps1" in r.json()["hint"]
+
+    # Guest unreachable
+    monkeypatch.setattr(runner, "_plink", make_plink(""))
+    r = run(client, pid, 5, target="LIVE_QNX")
+    assert r.status_code == 503 and r.json()["reason"] == "GUEST_UNREACHABLE"
+    assert client.get(f"/api/projects/{pid}/runs").json() == []

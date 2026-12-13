@@ -297,3 +297,28 @@ def test_f1_tutor_default_run_needs_confirmed_attribution(env, monkeypatch):
     assert_unconfirmed("OBSERVED_ONLY")
     live.s = ""
     assert_unconfirmed("WAITING")
+
+
+def test_tutor_context_matches_explain_facts_for_failures_and_mismatch(env):
+    client, fake, _ = env
+    lab = Lab(client)
+    b = lab.build("unsigned choose_speed_pct(unsigned q) { return q * 10u; }\n")
+    consent(client, lab.pid)
+    client.put("/api/secrets/tutor", json={"provider": "openai", "key": KEY})
+    fail_11 = lab.run(11, b)
+    ask(client, lab.pid, "Why did nothing write?", run_id=fail_11["run_id"])
+    ev = evidence(fake.calls[-1])
+    assert ev["run"]["exit_code"] == 4 and ev["run"]["verdict"] == "NOT_WRITTEN"
+    assert ev["run"]["reason"] == "OUTPUT_OUT_OF_RANGE" and ev["run"]["app_queue_depth"] == 11
+
+    from app import projects
+    projects.save_run(lab.pid, {
+        **fail_11, "run_id": "run-095", "status": "failed", "error_stage": "input_read",
+        "reason": "INPUT_MISMATCH", "exit_code": 0, "write_ok": True, "value_attributed_to_run": False,
+        "decision": {"target_speed_pct": 100},
+        "input": {"queue_depth": 10, "requested_queue_depth": 11, "app_queue_depth": 10, "input_match": False},
+    })
+    ask(client, lab.pid, "Did it match?", run_id="run-095")
+    ev2 = evidence(fake.calls[-1])
+    assert ev2["run"]["requested_queue_depth"] == 11 and ev2["run"]["app_queue_depth"] == 10
+    assert ev2["run"]["input_match"] is False and ev2["run"]["verdict"] == "WRITTEN_BUT_NOT_CONFIRMED"

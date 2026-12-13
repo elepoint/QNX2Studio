@@ -229,3 +229,68 @@ def test_f1_default_run_needs_confirmed_attribution(runtime, monkeypatch):
     live.q, live.s = "4", ""
     unconfirmed("WAITING")
     assert lab.explain(second, target=LIVE)["run_id"] == second
+
+
+def test_failure_explain_mismatch_legacy_and_compare_fields(runtime, monkeypatch):
+    client = make_client()
+    lab = Lab(client)
+    b1 = lab.build("unsigned choose_speed_pct(unsigned q) { return q * 10u; }\n")
+    ok_10 = lab.run(10, b1)
+    fail_11 = lab.run(11, b1)  # exit 4 OUTPUT_OUT_OF_RANGE, QPP keeps 100
+    body4 = lab.explain(fail_11["run_id"])
+    wrote4 = step(body4, "wrote")
+    assert body4["exit_code"] == 4 and body4["reason"] == "OUTPUT_OUT_OF_RANGE"
+    assert wrote4["verdict"] == "NOT_WRITTEN"
+    assert "it changed after this run" not in json.dumps(body4).lower()
+    assert "range check" in wrote4["text"].lower() and "exit 4" in wrote4["text"]
+
+    # After writing 90, re-explaining exit-4 run must still never claim "it changed after this run"
+    lab.run(9, b1)
+    body4_later = lab.explain(fail_11["run_id"])
+    assert "it changed after this run" not in json.dumps(body4_later).lower()
+    assert "wrote nothing" in (step(body4_later, "wrote")["current_value_note"] or "")
+
+    # exit 5 WRITE_FAILED explanation differs from exit 4
+    from app import projects, runner
+    fail_5 = runner.run(lab.pid, MOCK, b1, True, 9, _out_path="/nonexistent_dir/out.txt")
+    body5 = lab.explain(fail_5["run_id"])
+    assert body5["exit_code"] == 5 and "failed" in step(body5, "wrote")["text"].lower()
+    assert "range check" not in step(body5, "wrote")["text"].lower()
+
+    # INPUT_PUBLISH_FAILED must not say the app read the input
+    projects.save_run(lab.pid, {
+        **ok_10, "run_id": "run-090", "status": "failed", "error_stage": "publish_input",
+        "reason": "INPUT_PUBLISH_FAILED", "exit_code": 3, "input_published": False, "write_ok": False,
+        "value_attributed_to_run": False, "decision": {"target_speed_pct": None},
+        "input": {"queue_depth": 5, "requested_queue_depth": 5, "app_queue_depth": None, "input_match": None},
+    })
+    pub_body = lab.explain("run-090")
+    assert "did not read an input" in step(pub_body, "read")["text"]
+
+    # Astra #1-A mismatch + legacy unconfirmed app input in compare
+    b2 = lab.build("unsigned choose_speed_pct(unsigned q) { return q >= 10u ? 100u : q * 10u; }\n")
+    ok_11 = lab.run(11, b2)
+    projects.save_run(lab.pid, {
+        **ok_11, "run_id": "run-091", "status": "failed", "error_stage": "input_read",
+        "reason": "INPUT_MISMATCH", "write_ok": True, "value_attributed_to_run": False,
+        "input": {"queue_depth": 10, "requested_queue_depth": 11, "app_queue_depth": 10, "input_match": False},
+    })
+    mis_body = lab.explain("run-091")
+    assert "Requested QueueDepth 11" in step(mis_body, "read")["text"]
+    assert "QueueDepth 10" in step(mis_body, "read")["text"]
+    cmp_mis = client.get(f"/api/projects/{lab.pid}/compare", params={"run_a": "run-091", "run_b": ok_11["run_id"]}).json()
+    assert cmp_mis["same_input"] is False and cmp_mis["a"]["input_match"] is False
+
+    # Compare includes exit_code, reason, error_stage, attribution_note
+    cmp_ab = client.get(f"/api/projects/{lab.pid}/compare", params={"run_a": fail_11["run_id"], "run_b": ok_11["run_id"]}).json()
+    assert cmp_ab["same_input"] is True
+    assert cmp_ab["a"]["exit_code"] == 4 and cmp_ab["a"]["reason"] == "OUTPUT_OUT_OF_RANGE"
+    assert "write skipped" in cmp_ab["a"]["attribution_note"]
+    assert cmp_ab["b"]["exit_code"] == 0 and cmp_ab["b"]["attribution_note"] == "Attributed to run"
+
+    # Legacy run without app_queue_depth is never guessed in compare
+    projects.save_run(lab.pid, {
+        **ok_11, "run_id": "run-092", "input_published": True, "input": {"queue_depth": 11}, "app_output": {"ok": True},
+    })
+    cmp_leg = client.get(f"/api/projects/{lab.pid}/compare", params={"run_a": "run-092", "run_b": ok_11["run_id"]}).json()
+    assert cmp_leg["a"]["app_input"] is None and cmp_leg["same_input"] is False
