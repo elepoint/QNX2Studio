@@ -1,148 +1,274 @@
 # QNX2Studio
 
-**QNX2Studio helps developers trace a C code change through a QNX 8.0 build, a guest run, and a signal readback to check what the program actually wrote.**
+**Change one C rule, run it on QNX 8.0, and check what the program wrote.**
 
-QNX2Studio is a small developer workbench for a first QNX control app. A learner owns a project, edits one function
-(`choose_speed_pct` in [`templates/conveyor_conv1/control.c`](templates/conveyor_conv1/control.c), copied to `src/control.c`),
-builds it, runs it once on a QNX 8.0 x86_64 guest (or host `MOCK_QNX`), and sees which input was read, which build ran, what was written,
-and what QPP reports afterwards. QNX2Studio compares the application's write report and recorded inputs against post-run signal readback,
-and marks write status or attribution as unconfirmed (`WRITE_UNCONFIRMED`) or unattributed (`OBSERVED_ONLY` / `Not attributed`) when evidence is insufficient.
+[**Open the interactive Codelab**](https://elepoint.github.io/QNX2Studio/codelab/) · [Local HTML](docs/codelab/index.html) · [Markdown](docs/codelab/CODELAB.md) · [Repository](https://github.com/elepoint/QNX2Studio)
 
-- **Learn / Create / Open** - read the goal, make your own copy of the Conveyor Conv1 template (`Create project`), and reopen it later.
-- **Two-tier Workbench** - top tier pairs the `src/control.c` editor (`Save`, `Reload from disk`, `Build & Deploy`, `Queue depth (0-20)`, `Publish Input & Run`) with the `Conv1` CAD drawing and `Inspector` (live/latest observation); bottom tier keeps `Runs` (`Explain`, `A`, `B`, `Compare A and B`) visible alongside `Analysis` (selected run evidence), `Compare` (two saved run records), and `Evidence` tabs.
-- **LIVE_QNX or MOCK_QNX** - real QNX SDP 8.0 `qcc` plus a QNX 8.0 QEMU guest, or the same `control.c` compiled by the host `gcc` with plain files instead of QPP. The two are labelled everywhere and never compared with each other.
-- **OBSERVE · Read only** - the lab runs with no safety controller. Control, fault, and stress mutations are refused by the UI, by the host API (`HTTP 409 READ_ONLY_OBSERVE_MODE`), and by the target adaptor (`HTTP 409 READ_ONLY_OBSERVE_MODE`), while saving your project's `src/control.c`, publishing `QueueDepth`, and letting your compiled app write `TargetSpeedPct` are permitted.
-- **Keyless explanation** - four steps (what was read, what ran, what was written, next experiment) in the `Analysis` tab without any API key.
-- **Optional read-only AI tutor** - collapsible right drawer (collapsed by default via the top-bar `Assistant` / `Hide Assistant` toggle) supporting Gemini, OpenAI or Anthropic over plain HTTP, only with your own key and your permission per project. It cannot edit, build, run or control anything.
+QNX2Studio is a workbench for your first QNX control app. Start with four items waiting at a virtual conveyor. What happens if you lower the threshold in `choose_speed_pct()` from five items to three?
 
-The values are requests (target speed in percent of maximum). They do not describe a physical conveyor, do not measure real-time deadlines, and this project is not a safety system.
+```mermaid
+flowchart LR
+    accTitle: Two builds at queue depth four
+    accDescr: Build A requests 30 percent. Lowering the threshold from five to three makes build B request 70 percent for the same input.
+    Q(["Queue depth: 4"]) --> A["Build A · boost_at = 5"]
+    Q --> B["Build B · boost_at = 3"]
+    A --> S["Request 30%"]
+    B --> F["Request 70%"]
+```
 
-## Why QNX
+Four falls below the first threshold and clears the second. The request changes from **30% to 70%**. Compare the saved records in **Runs** to check what each build wrote. The **Conv1** drawing shows the latest signal values, which can outlive the app that wrote them.
 
-QNX2Studio separates QPP's POSIX shared-signal mechanism on QNX 8.0 from the workbench's build, run, and comparison evidence layer:
+> [!IMPORTANT]
+> `TargetSpeedPct` is a **request** expressed as a percentage of maximum speed. QNX2Studio does not control physical equipment or measure real-time deadlines. It is not a safety-certified system.
 
-- **QPP POSIX signal sharing ([qnx/qnx-posix-publish-subscribe](https://github.com/qnx/qnx-posix-publish-subscribe)):** On QNX 8.0, `qpp` mounts `/dev/twin/Lab/Conv1/QueueDepth` and `/dev/twin/Lab/Conv1/TargetSpeedPct` as POSIX resource-manager files. Three separate programs communicate over those paths with standard `open`, `read`, and `write` calls: [`qnx/src/lab_input.c`](qnx/src/lab_input.c) publishes `QueueDepth`, the compiled app linking [`templates/conveyor_conv1/main.c`](templates/conveyor_conv1/main.c) and `src/control.c` reads `QueueDepth` once, evaluates `choose_speed_pct()`, writes `TargetSpeedPct` once (when in `0..100`), and exits, and [`qnx/src/qpp_adaptor.c`](qnx/src/qpp_adaptor.c) reads `/dev/twin` to expose signals read-only over HTTP (`--mode observe`). Because QPP keeps the last published `TargetSpeedPct` value after the app exits, an observer still sees that prior value if a subsequent run skips writing.
-- **QNX2Studio evidence & comparison layer:** [`host/backend/app/runner.py`](host/backend/app/runner.py), [`host/backend/app/observe.py`](host/backend/app/observe.py), and [`host/backend/app/explain.py`](host/backend/app/explain.py) tie every build and run to source/binary SHA-256 hashes, stdout JSON reports, exit codes, and post-run signal readback, preventing leftover signal values from being silently credited to a failed or unconfirmed run and enabling keyless explanation and A/B diffs.
+[Quick start](#quick-start) · [First comparison](#first-comparison) · [How QNX runs the lab](#how-qnx-runs-the-lab) · [Reading the evidence](#reading-the-evidence) · [Tests](#tests)
 
-## Quick start without a VM (MOCK_QNX)
+## Quick start
 
-Requirements (Windows 10 baseline): Git, Python 3.10+, Node.js with npm, and a host C compiler (`gcc`) on `PATH`.
+Choose one target for both builds. The workbench keeps live and mock runs separate and blocks comparisons across targets.
 
-Clone the public repository from [github.com/elepoint/QNX2Studio](https://github.com/elepoint/QNX2Studio) (if you already have a local checkout, start from `python -m venv .venv` in the repository root):
+| Target | [MOCK_QNX](#run-on-the-host) | [LIVE_QNX](#run-on-qnx-80) |
+|---|---|---|
+| Execution | Local process on the host | QNX 8.0 guest in QEMU |
+| Compiler | Host `gcc` on `PATH` | QNX SDP 8.0 with `qcc -Vgcc_ntox86_64` |
+| Signals | Two plain files in the project's `mock_io/` | QPP resource-manager files under `/dev/twin/` |
+| Extra tools | No VM, SDP or QPP required | QNX 8.0 Quick Start Image for QEMU (`x86_64`), QPP and PuTTY (`plink` and `pscp`) |
+
+### Set up the host
+
+The Windows 10 baseline uses Git, Python 3.10+, Node.js and npm. Use PowerShell and skip the clone step if you already have a checkout.
 
 ```powershell
 git clone https://github.com/elepoint/QNX2Studio.git QNX2Studio
 cd QNX2Studio
 ```
 
+Run the remaining commands from the repository root.
+
 ```powershell
 python -m venv .venv
 .\.venv\Scripts\python.exe -m pip install -r host/backend/requirements.txt
-cd host\frontend; npm.cmd ci; cd ..\..
+cd host\frontend
+npm.cmd ci
+cd ..\..
+```
+
+### Run on the host
+
+For **MOCK_QNX**, check that `gcc` is available and launch the workbench.
+
+```powershell
+gcc --version
 .\start_workbench.bat
 ```
 
-On Windows 10, [`start_workbench.bat`](start_workbench.bat) starts the API (`127.0.0.1:8000`) and web UI (`127.0.0.1:5173`) in one window, opens `http://127.0.0.1:5173` automatically once both are ready, and stops both servers when you press `Enter`, press `Ctrl+C`, or close the window (pass `--no-browser` to skip opening the browser). Keep that launcher window open while using the workbench, and run any extra CLI checks in a separate PowerShell terminal.
-Choose **Create** -> **Create project**, remove `#define QNX2STUDIO_STARTER_TODO 1` in `src/control.c`, write `choose_speed_pct()`, click **Save**, **Build & Deploy**, then **Publish Input & Run**.
-For `MOCK_QNX` on non-Windows hosts (unverified fallback), run [`scripts/workbench.py`](scripts/workbench.py) with `python3 scripts/workbench.py`.
+Select **MOCK_QNX** in the **Target** menu and go to [First comparison](#first-comparison). The host compiles the same C sources and reads and writes local files. This route does not exercise QNX or QPP.
 
-## Full run on QNX 8.0 (LIVE_QNX)
+<details>
+<summary>Launcher controls and non-Windows fallback</summary>
 
-Baseline flow verified on Windows 10, QNX SDP 8.0 (`qcc`, `gcc_ntox86_64`), QEMU 11.1.0, the QNX 8.0 Quick Start Target Image (`x86_64`), and PuTTY (`plink`/`pscp`), with QPP v1.1.0 ([qnx/qnx-posix-publish-subscribe](https://github.com/qnx/qnx-posix-publish-subscribe)).
+On Windows, [start_workbench.bat](start_workbench.bat) starts the API on `127.0.0.1:8000` and opens [the workbench](http://127.0.0.1:5173) once both servers are ready. Use `--no-browser` to skip opening the browser. Keep the launcher window open and use another terminal for checks. Press **Enter** or **Ctrl+C**, or close the window, to stop both servers.
 
-1. Put the Quick Start image files (`ifs.bin`, `disk-qemu`) in `.qemu/qemu/output/` and a QPP v1.1.0 build at `.qpp/qpp/nto/x86_64/o/qpp` (check out tag `v1.1.0` from the [QPP repository](https://github.com/qnx/qnx-posix-publish-subscribe), load `qnxsdp-env.bat`, and run `make` in `.qpp/qpp` if building from source). Both folders are ignored by Git. Verify expected files before building:
+For a non-Windows mock setup, the unverified fallback is `python3 scripts/workbench.py` with the dependencies installed.
 
-   ```powershell
-   Test-Path .qemu/qemu/output/ifs.bin
-   Test-Path .qemu/qemu/output/disk-qemu
-   Test-Path .qpp/qpp/nto/x86_64/o/qpp
-   Test-Path "$HOME\qnx800\qnxsdp-env.bat"
+</details>
+
+### Run on QNX 8.0
+
+For **LIVE_QNX**, install **QNX SDP 8.0** with `make` and `qcc -Vgcc_ntox86_64`, **QEMU** (`qemu-system-x86_64`, baseline 11.1.0) and **PuTTY**. The workbench requires both `plink` for remote commands and `pscp` for file transfers.
+
+**1. Prepare the guest files.** Unpack the QNX 8.0 Quick Start Target Image for QEMU (`x86_64`) and place the [QPP v1.1.0](https://github.com/qnx/qnx-posix-publish-subscribe) binary at the paths below. To build QPP from source, check out tag `v1.1.0`, load `qnxsdp-env.bat` and run `make` in `.qpp/qpp`. Each check should return `True`.
+
+```powershell
+$bat = if ($env:QNX_SDP_ENV) { $env:QNX_SDP_ENV } else { "$HOME\qnx800\qnxsdp-env.bat" }
+Test-Path $bat
+Test-Path .qemu/qemu/output/ifs.bin
+Test-Path .qemu/qemu/output/disk-qemu
+Test-Path .qpp/qpp/nto/x86_64/o/qpp
+```
+
+**2. Build and boot in Terminal 1.** In the same PowerShell session, load the SDP and build the guest programs in one `cmd.exe` call. Start QEMU after the build succeeds and keep its window open.
+
+```powershell
+cmd.exe /d /c "call `"$bat`" >nul && cd /d qnx && make all"
+if ($LASTEXITCODE -ne 0) { throw "Guest build failed" }
+powershell -ExecutionPolicy Bypass -File scripts\run_qemu.ps1
+```
+
+**3. Deploy in Terminal 2.** Once the guest accepts SSH connections, start the lab services. The scripts use the Quick Start VM's default account and passwordless `sudo`. Use them only with that local VM.
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts\deploy_qnx.ps1
+powershell -ExecutionPolicy Bypass -File scripts\guest_services.ps1 -Profile lab
+Invoke-RestMethod http://127.0.0.1:1502/api/health
+```
+
+**4. Launch after the health check shows `access_mode: OBSERVE`.** Keep Terminal 2 open while working.
+
+```powershell
+.\start_workbench.bat
+```
+
+Check **Target** in the top bar. The UI queries `/api/mode` once on load. If you opened it before the guest was ready, select **LIVE_QNX** manually. After the first build, check **Evidence** for `qcc -Vgcc_ntox86_64` and the guest path `/tmp/qnx2studio/<project>/<build>/conv1_app`.
+
+## First comparison
+
+1. Open **Learn** for the goal. In **Create**, name your Conveyor Conv1 project and click **Create project**. This copies the [starter](templates/conveyor_conv1/control.c) into your own `src/control.c`.
+2. Remove `#define QNX2STUDIO_STARTER_TODO 1` and replace the function with [version A](templates/conveyor_conv1/control_example_a.c).
+
+   ```c
+   unsigned choose_speed_pct(unsigned queue_depth)
+   {
+       const unsigned boost_at = 5u;
+       if (queue_depth == 0u) {
+           return 0u;
+       }
+       return queue_depth >= boost_at ? 70u : 30u;
+   }
    ```
 
-2. Build the guest programs. Load the SDP environment and run `make` in the **same** `cmd` call; do not read `%QNX_TARGET%` on that command line, because `cmd` expands it before the SDP script has run.
+3. Click **Save**, then **Build & Deploy**. Enter `4` in **Queue depth (0-20)** and click **Publish Input & Run**. Repeat with `2`. Run any other inputs you want to compare before editing the rule.
+4. For **version B**, change only `5u` to `3u`. Save, rebuild and repeat the same inputs. The run button uses the latest build.
+5. In **Runs**, mark the two input-`4` records **A** and **B**. Click **Compare A and B** to see the source diff and both write reports. Repeat with input `2` to check that the rule still requests 30% below both thresholds.
 
-   ```powershell
-   $bat = if ($env:QNX_SDP_ENV) { $env:QNX_SDP_ENV } else { "$HOME\qnx800\qnxsdp-env.bat" }
-   cmd.exe /d /c "call `"$bat`" >nul 2>&1 && cd /d qnx && make all"
-   ```
+| Queue depth | A · `5u` | B · `3u` | Why try it? |
+|---:|---:|---:|---|
+| **4** | **30%** | **70%** | The same input takes a different branch. |
+| 2 | 30% | 30% | Both builds stay below the threshold. |
+| 0 | 0% | 0% | The empty queue takes precedence. |
+| **3** | **30%** | **70%** | B includes its lower boundary. |
+| 5 | 70% | 70% | A includes its lower boundary. |
+| 6 | 70% | 70% | Both builds take the higher branch. |
 
-3. Start the guest in Terminal 1 (keep this QEMU window open) via [`scripts/run_qemu.ps1`](scripts/run_qemu.ps1), and in a separate PowerShell terminal (at the `QNX2Studio` root) deploy via [`scripts/deploy_qnx.ps1`](scripts/deploy_qnx.ps1) and start the lab services via [`scripts/guest_services.ps1`](scripts/guest_services.ps1):
+These are expected requests. The [Codelab](docs/codelab/CODELAB.md) records an earlier QNX 8.0 guest run covering all twelve cases. Use **Open** to revisit your own project and its saved runs.
 
-   ```powershell
-   powershell -ExecutionPolicy Bypass -File scripts\run_qemu.ps1
-   ```
+## How QNX runs the lab
 
-   ```powershell
-   powershell -ExecutionPolicy Bypass -File scripts\deploy_qnx.ps1
-   powershell -ExecutionPolicy Bypass -File scripts\guest_services.ps1 -Profile lab
-   Invoke-RestMethod http://127.0.0.1:1502/api/health      # access_mode: OBSERVE
-   ```
+On **LIVE_QNX**, [QPP](https://github.com/qnx/qnx-posix-publish-subscribe) exposes two signals as POSIX files. Three guest programs share them through `open`, `read` and `write`. The host receives the app's report and then asks a separate reader for both signals.
 
-4. Start the workbench in Terminal 2 (`.\start_workbench.bat`) **after** `/api/health` succeeds, keep it open, and confirm **Target** in the UI top bar shows **LIVE_QNX** (if the workbench opened before the guest was ready, `/api/mode` only runs once on initial load, so pick **LIVE_QNX** manually before clicking **Build & Deploy**). In the first build's **Evidence** tab, verify `qcc` (`-Vgcc_ntox86_64`) and the `/tmp/qnx2studio/.../conv1_app` guest path. Run any additional CLI checks (such as `live_matrix.py` or `409` checks) in a separate PowerShell terminal.
+```mermaid
+sequenceDiagram
+    accTitle: One LIVE_QNX run of build A
+    accDescr: The workbench publishes four via lab_input. The app requests 30 percent and exits. The workbench checks the report against both values read by qpp_adaptor.
+    participant H as Workbench
+    participant Q as QPP
+    participant C as conv1_app
+    participant R as qpp_adaptor
+    H->>Q: Publish 4 via lab_input
+    H->>C: Run build A once
+    C->>Q: Read QueueDepth
+    Q-->>C: 4
+    C->>Q: Write target 30
+    C->>Q: Read back target
+    Q-->>C: 30
+    C-->>H: JSON report and exit code
+    H->>R: GET /api/signals
+    R->>Q: Read both signals
+    Q-->>R: 4 and 30
+    R-->>H: Queue 4, target 30
+```
 
-`guest_services.ps1` uses the passwordless `sudo` of the Quick Start VM and its documented default account; it is meant for that local VM only.
-Command-line evidence run (same API the UI uses): [`scripts/live_matrix.py`](scripts/live_matrix.py) (`python scripts/live_matrix.py --target LIVE_QNX --phases ab,extended`).
+| Signal | QPP path | Writer |
+|---|---|---|
+| Input | `/dev/twin/Lab/Conv1/QueueDepth` | [lab_input](qnx/src/lab_input.c) publishes an integer from 0 to 20. |
+| Request | `/dev/twin/Lab/Conv1/TargetSpeedPct` | [main.c](templates/conveyor_conv1/main.c) calls your rule once and writes only values from 0 to 100. |
 
-## The lab in one table
+The [runner](host/backend/app/runner.py) records the source and binary SHA-256 hashes. It checks the app's JSON and exit code against a separate readback from the [observer](host/backend/app/observe.py) via [qpp_adaptor](qnx/src/qpp_adaptor.c).
 
-Baseline lab (`boost_at = 5` vs `boost_at = 3`):
+The workbench credits the request to this run only if all three checks pass.
 
-| Input | A (`boost_at = 5`) | B (`boost_at = 3`) |
-|---:|---:|---:|
-| 4 | 30 | 70 |
-| 2 | 30 | 30 |
-| 0 | 0 | 0 |
-| 3 | 30 | 70 |
-| 5 | 70 | 70 |
-| 6 | 70 | 70 |
+1. The app exits successfully and reports a write.
+2. The requested queue depth, the app's input and the queue readback agree.
+3. The target readback matches the app's decision.
 
-Earlier baseline verification reproduced all twelve baseline results on a real QNX 8.0 guest. Two separate diagnostic experiments in [docs/codelab/index.html](docs/codelab/index.html) ([Markdown](docs/codelab/CODELAB.md)) go further:
+## Reading the evidence
 
-- **Experiment A (separate new project, input `11`):** `return queue_depth * 10u;` computes `110` and skips writing (`exit 4`, `OUTPUT_OUT_OF_RANGE`, leaving the prior QPP value unattributed), whereas `return queue_depth >= 10u ? 100u : queue_depth * 10u;` writes `100` (`exit 0`, `write_ok: true`, attributed).
-- **Experiment B (separate new project, boundary at input `12` for rule `>= 12 -> 90%`):** comparing `queue_depth > 12u` (`70%`) against `queue_depth >= 12u` (`90%`), both returning `exit 0` and `write_ok: true`, alongside `11` and `13`.
-
-## Safety model
-
-| Layer | Behaviour in OBSERVE |
+| Where to look | What it tells you |
 |---|---|
-| UI | no RUN / STOP / RESET / fault / load controls |
-| Host API | `POST /api/control`, `/api/fault`, `/api/stress` answer `409 READ_ONLY_OBSERVE_MODE` before contacting the target; a host in CONTROL mode facing a target that is not in CONTROL answers `409 ACCESS_MODE_MISMATCH` |
-| Target | `qpp_adaptor --mode observe` answers `409` to every non-GET request before any handler runs |
+| **Top row** · Editor and Conv1 | Edit or **Reload from disk** on the left. Select Conv1 in the drawing to see the latest observation in **Inspector**. |
+| **Runs → Explain → Analysis** | Read what the app saw, which build ran, what it wrote and what to try next. [Explain](host/backend/app/explain.py) works without an API key. |
+| **Compare** | Check the two recorded inputs, decisions, writes, exit codes, readbacks and source diff side by side. |
+| **Evidence** | Inspect the build or run commands, hashes, stdout, stderr and exit codes. |
 
-- The host never runs a free-form command: it validates project id and queue depth (integer 0..20) and executes fixed argument arrays.
-- Mode is chosen explicitly (`QNX2STUDIO_ACCESS_MODE`, default OBSERVE); a failed status call never changes it.
-- Because active run attribution is tracked per backend session, reopening a project right after restarting `start_workbench.bat` shows `Observed value · Run unconfirmed` on the live banner rather than crediting a pre-restart signal; click **Explain** in **Runs** to inspect saved run evidence, or run **Publish Input & Run** once to confirm live attribution.
-- API keys live in `.runtime/secrets/` (Windows DPAPI, or `0700`/`0600` files elsewhere), never inside a project folder, are only changed from loopback addresses, and the browser only sees a masked status.
-- "Read only" describes this observation interface. It is not an operating-system write restriction on QPP files; within the lab workflow, saving `src/control.c`, publishing `QueueDepth`, and writing `TargetSpeedPct` from your compiled app remain permitted.
+> [!NOTE]
+> **Observed value · Run unconfirmed** is expected when you reopen a project with a retained signal after restarting the backend via `start_workbench.bat`. The restart clears session attribution. Saved runs remain available under **Runs → Explain**. Use **Publish Input & Run** again to confirm a new write.
 
-An earlier hackathon iteration's control target regression (`CB1`) is kept isolated from the learner workbench: start the guest with `-Profile control`, run the host with
-`QNX2STUDIO_ACCESS_MODE=CONTROL` and execute [`scripts/verify_v13_control.py`](scripts/verify_v13_control.py) (`python scripts/verify_v13_control.py`).
+### Why an old value can still appear
 
-## Repository layout
+QPP keeps the last published target after the app exits. In a new project, remove the starter marker, replace the function body with `return queue_depth * 10u;` and build. Run these inputs in order.
+
+| Queue depth | Decision | Write report | Target readback |
+|---:|---:|---|---|
+| 10 | 100% | Written · exit 0 | 100% |
+| 11 | 110% | Skipped · exit 4 | **100% from the previous run** |
+| 9 | 90% | Written · exit 0 | 90% |
+| 11 | 110% | Skipped · exit 4 | **90% from the previous run** |
+
+Both runs at `11` report `OUTPUT_OUT_OF_RANGE` and `write_ok: false`. **Not attributed** means the visible value cannot be credited to that run. Cap the request with `return queue_depth >= 10u ? 100u : queue_depth * 10u;`, rebuild and run `11` again. This time the app writes 100% and reports `write_ok: true` with exit code 0.
+
+A missing or invalid write report yields `WRITE_UNCONFIRMED` when the write status is unknown. A current signal without a confirmed session run can appear as `OBSERVED_ONLY`.
+
+For a different failure, try the [Codelab's second experiment](https://elepoint.github.io/QNX2Studio/codelab/) in another project. At input `12`, changing `> 12u` to `>= 12u` changes the request from 70% to 90%. Both runs exit successfully. Testing `11`, `12` and `13` reveals the boundary error.
+
+## Observation and access
+
+The lab starts in **OBSERVE · Read only** with no safety controller. You can save `src/control.c`, publish `QueueDepth` and let the compiled app write `TargetSpeedPct`. Read-only access applies to the observation interface. It does not impose OS-level write restrictions on QPP files.
+
+| Layer | Behavior in OBSERVE |
+|---|---|
+| Workbench | No controller RUN, STOP, RESET, fault or load controls. |
+| Host API | POST requests to `/api/control`, `/api/fault` and `/api/stress` return `409 READ_ONLY_OBSERVE_MODE` before contacting the guest. |
+| Guest | `qpp_adaptor --mode observe` rejects non-GET requests with HTTP 409 before dispatch. |
+
+The host validates project IDs and queue depth and uses fixed command arguments. `QNX2STUDIO_ACCESS_MODE` defaults to `OBSERVE`. A failed status check never switches modes. A host in `CONTROL` returns `409 ACCESS_MODE_MISMATCH` if the target cannot confirm `CONTROL`.
+
+<details>
+<summary>Optional Assistant and API keys</summary>
+
+The **Assistant** drawer starts closed. The read-only tutor requires your own key and per-project consent to send context to Gemini, OpenAI or Anthropic over HTTPS. It cannot edit code, build, run or control the target.
+
+The [key store](host/backend/app/secrets_store.py) saves keys outside projects in `.runtime/secrets/` using Windows DPAPI or POSIX directory and file modes `0700` and `0600`. Key changes require loopback access. The browser receives masked status.
+
+</details>
+
+## Repository map
 
 | Path | Contents |
 |---|---|
-| [`templates/conveyor_conv1/`](templates/conveyor_conv1/) | starter and reference `control.c`, fixed `main.c`, catalog |
-| [`qnx/`](qnx/) | guest programs (`qpp_adaptor`, `lab_input`, demo controller) and QPP catalogs |
-| [`host/backend/`](host/backend/) | FastAPI app (`projects`, `runner`, `observe`, `explain`, `tutor`, `secrets_store`) and tests |
-| [`host/frontend/`](host/frontend/) | React workbench (Vite) |
-| [`assets/drawings/`](assets/drawings/) | deterministic DXF drawings (`python ` [`scripts/generate_drawings.py`](scripts/generate_drawings.py)) |
-| [`scripts/`](scripts/) | workbench launcher, QEMU, deploy, guest services, evidence and regression scripts |
-| [`docs/codelab/`](docs/codelab/) | dependency-free codelab ([HTML](docs/codelab/index.html) / [Markdown](docs/codelab/CODELAB.md)) |
+| [templates/conveyor_conv1/](templates/conveyor_conv1/) | Starter, reference rule, fixed harness and signal catalog |
+| [qnx/](qnx/) | Guest programs and QPP catalogs |
+| [host/backend/](host/backend/) | FastAPI project storage, build and run logic, explanations and tests |
+| [host/frontend/](host/frontend/) | React and Vite workbench |
+| [assets/drawings/](assets/drawings/) | Bundled DXF drawings from [generate_drawings.py](scripts/generate_drawings.py) |
+| [scripts/](scripts/) | Launcher, VM setup, deployment and regression checks |
+| [docs/codelab/](docs/codelab/) | Interactive lab and Markdown guide |
 
-User data is stored under `.runtime/` (ignored by Git).
+By default, projects and run records live under `.runtime/`. Git ignores `.runtime/`, `.qemu/` and `.qpp/`.
 
 ## Tests
 
+From the repository root, run the backend tests with host `gcc`, then test and build the frontend.
+
 ```powershell
 .\.venv\Scripts\pytest.exe host/backend/tests -q
-cd host\frontend; npm.cmd test; npm.cmd run build
+cd host\frontend
+npm.cmd test
+npm.cmd run build
+cd ..\..
 ```
 
-The backend tests cover projects, MOCK_QNX builds and runs, observation, explanations and the tutor with a simulated provider.
-Real provider calls and a human learner study are not part of the automated tests.
+The backend tests include mock builds and runs, observation, explanations and a simulated tutor provider. They do not call real providers or conduct a learner study.
+
+For a guest check, keep the **LIVE_QNX** lab and workbench running. In another terminal, [live_matrix.py](scripts/live_matrix.py) creates a project through the workbench API and saves results under `.runtime/evidence/`.
+
+```powershell
+.\.venv\Scripts\python.exe scripts/live_matrix.py --target LIVE_QNX --phases ab,extended
+```
+
+**V13** is an isolated CB1 target regression from an **earlier hackathon iteration**. It is outside the Conv1 workbench workflow. [verify_v13_control.py](scripts/verify_v13_control.py) requires a separate guest setup with `-Profile control` and a host API running with `QNX2STUDIO_ACCESS_MODE=CONTROL` (default test URL `http://127.0.0.1:8001`).
 
 ## License
 
-MIT, see [LICENSE](LICENSE). QNX, QNX SDP and the Quick Start image are separate products under their own terms and are not included.
+MIT · [LICENSE](LICENSE). QNX, QNX SDP and the Quick Start image are separate products under their own terms and are not included.
+
 QNX and BlackBerry are trademarks of BlackBerry Limited. QNX2Studio is an independent hackathon project and is not affiliated with or endorsed by BlackBerry.
