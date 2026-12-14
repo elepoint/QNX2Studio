@@ -448,7 +448,13 @@ export default function App() {
   return (
     <div className={`app${view === "work" && project && source ? " is-work" : ""}`}>
       <header className="top">
-        <strong className="brand">QNX2Studio</strong>
+        <strong className="brand">
+          <svg aria-hidden="true" viewBox="0 0 36 36" width="36" height="36">
+            <rect width="36" height="36" rx="10" fill="currentColor" />
+            <path d="M6 22h7V12h10v10h7" fill="none" stroke="white" strokeWidth="3" strokeLinejoin="round" />
+          </svg>
+          QNX2Studio
+        </strong>
         <nav>
           {["learn", "create", "open"].map((v) => (
             <button key={v} className={view === v ? "on" : ""}
@@ -459,7 +465,7 @@ export default function App() {
           {project && <button className={view === "work" ? "on" : ""} onClick={() => { if (!modalSaving) setView("work"); }}>Workbench</button>}
         </nav>
         <div className="status-bar">
-          {project && <span className="chip">{project.display_name}</span>}
+          {project && <span className="chip project-name" title={project.display_name}>{project.display_name}</span>}
           {project && <span className={`chip ${conflict ? "bad" : dirty ? "warn" : "ok"}`}>{saveStateLabel({ dirty, conflict: !!conflict })}</span>}
           <span className="chip">
             <label>Target{" "}
@@ -520,28 +526,33 @@ export default function App() {
       )}
 
       {view === "learn" && (
-        <section className="page">
-          <h1>Build your first control app on QNX</h1>
-          <p>A virtual conveyor, Conv1, has items waiting in front of it. You write one C function that chooses the target
-            belt speed (percent of maximum). The app reads the queue once, publishes one value, and exits.
-            The value is a request; it does not mean a physical belt moved.</p>
-          <ol>
-            <li>Empty queue: stop (0%). 1 to 4 items: 30%. 5 or more: 70%.</li>
-            <li>Build, deploy and run it with input 4. Predict the answer first.</li>
-            <li>Change the threshold from 5 to 3, run again with the same input, and compare A with B.</li>
-          </ol>
-          <h3>Reference answer (read only)</h3>
-          <pre className="code">{readOnlyExample ?? "Loading"}</pre>
-          <button onClick={() => setView("create")}>Make my own copy</button>
+        <section className="page learn">
+          <div>
+            <div className="eyebrow">Conveyor Conv1</div>
+            <h1>Build your first control app on QNX</h1>
+            <p>Write one C function for a virtual conveyor. Each run reads the queue once and chooses a
+              speed request as a percentage of maximum speed. No physical equipment moves.</p>
+            <ol>
+              <li>Request 0% for an empty queue, 30% for 1–4 items and 70% for 5 or more.</li>
+              <li>Predict the result for 4 items. Build, deploy and run.</li>
+              <li>Lower the threshold from 5 to 3. Rebuild, run with 4 again and compare A with B.</li>
+            </ol>
+            <button className="primary" onClick={() => setView("create")}>Make my own copy</button>
+          </div>
+          <div className="reference">
+            <h3>Reference answer (read only)</h3>
+            <pre className="code">{readOnlyExample ?? "Loading"}</pre>
+          </div>
         </section>
       )}
 
       {view === "create" && (
-        <section className="page">
+        <section className="page create">
+          <div className="eyebrow">Conveyor Conv1</div>
           <h1>New QNX app</h1>
-          <p>Template: Conveyor Conv1. You get your own copy of the source; the template is never changed.</p>
+          <p>Start with your own copy of the source. Your edits, builds and runs stay with this project.</p>
           <label>Project name <input value={newName} maxLength={80} onChange={(e) => setNewName(e.target.value)} /></label>{" "}
-          <button disabled={busy || !newName.trim()} onClick={createProject}>Create project</button>
+          <button className="primary" disabled={busy || !newName.trim()} onClick={createProject}>Create project</button>
         </section>
       )}
 
@@ -569,7 +580,14 @@ export default function App() {
           <main className="work-main">
             <div className="work-top">
               <section className="panel editor">
-                <h2>src/control.c <small>{where ? `choose_speed_pct lines ${where.start}-${where.end}` : "choose_speed_pct not found"}</small></h2>
+                <div className="editor-head">
+                  <h2>src/control.c <small>{where ? `choose_speed_pct lines ${where.start}-${where.end}` : "choose_speed_pct not found"}</small></h2>
+                  <div className="row">
+                    <button disabled={!dirty || busy} onClick={() => save()}>Save</button>
+                    <button disabled={busy} onClick={reloadFromDisk}>Reload from disk</button>
+                    <button className="primary" disabled={busy} onClick={buildDeploy}>Build &amp; Deploy</button>
+                  </div>
+                </div>
                 <textarea readOnly={reloading} aria-busy={reloading || undefined} spellCheck={false} value={text} onChange={(e) => updateText(e.target.value)} aria-label="control.c" />
                 {conflict && (
                   <div className="conflict" role="alert">
@@ -579,12 +597,7 @@ export default function App() {
                     <button onClick={() => setConflict(null)}>Keep editing</button>
                   </div>
                 )}
-                <div className="row">
-                  <button disabled={!dirty || busy} onClick={() => save()}>Save</button>
-                  <button disabled={busy} onClick={reloadFromDisk}>Reload from disk</button>
-                  <button className="primary" disabled={busy} onClick={buildDeploy}>Build &amp; Deploy</button>
-                </div>
-                <div className="row">
+                <div className="row run-input">
                   <label>Queue depth (0-20) <input className="num" value={queueText} inputMode="numeric" onChange={(e) => setQueueText(e.target.value)} /></label>
                   <button className="primary" disabled={busy} onClick={publishAndRun}>Publish Input &amp; Run</button>
                 </div>
@@ -625,7 +638,7 @@ export default function App() {
                                 ))
                             }</td>
                             <td>{r.decision.target_speed_pct ?? "\u2014"}</td><td>{formatWriteStatus(r)}</td>
-                            <td>{r.status}{r.reason ? ` (${r.reason})` : ""}</td>
+                            <td><span className={`result ${r.status}`}>{r.status}</span>{r.reason ? ` (${r.reason})` : ""}</td>
                             <td className="run-actions">
                               <button onClick={() => selectRun(r)}>Explain</button>
                               <button className={cmpA === r.run_id ? "on" : ""} onClick={() => pickCompareA(r.run_id)}>A</button>
@@ -800,20 +813,30 @@ function Comparison({ data }) {
     ["Binary SHA", <span title={data.a.binary_sha256 ?? ""}>{shortSha(data.a.binary_sha256)}</span>, <span title={data.b.binary_sha256 ?? ""}>{shortSha(data.b.binary_sha256)}</span>],
   ];
   return (
-    <div>
+    <div className="comparison">
       {data.note && <p className="warn-text">{data.note}</p>}
       <table>
         <thead>
           <tr>
-            <th />
+            <th scope="col">Run details</th>
             <th>A: {data.a.run_id} ({data.a.build_id})</th>
             <th>B: {data.b.run_id} ({data.b.build_id})</th>
           </tr>
         </thead>
-        <tbody>{rows.map(([k, a, b]) => <tr key={k}><td>{k}</td><td>{a ?? "\u2014"}</td><td>{b ?? "\u2014"}</td></tr>)}</tbody>
+        <tbody>
+          {rows.map(([k, a, b]) => (
+            <tr key={k}>
+              <td>{k}</td>
+              <td data-write={k === "Write" ? a : undefined}>{a ?? "\u2014"}</td>
+              <td data-write={k === "Write" ? b : undefined}>{b ?? "\u2014"}</td>
+            </tr>
+          ))}
+        </tbody>
       </table>
-      <pre className="diff">
-        {diffKinds(data.diff).map((l, i) => <div key={i} className={`d-${l.kind}`}>{l.text}</div>)}
+      <pre className="diff" aria-label="Unified diff">
+        <span className="diff-title">Unified diff</span>
+        {data.diff ? diffKinds(data.diff).map((l, i) => <span key={i} className={`d-${l.kind}`}>{l.text}</span>)
+          : <span className="d-ctx">No source changes between these builds.</span>}
       </pre>
     </div>
   );

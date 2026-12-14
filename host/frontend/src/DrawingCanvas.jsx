@@ -1,64 +1,89 @@
 import React from "react";
 import { formatValue } from "./studioUtils.js";
 
-const LAYER_STYLE = {
-  WALLS: { stroke: "#6b7a90", width: 1.4 },
-  EQUIPMENT: { stroke: "#2b8aa8", width: 1.6 },
-  SIGNALS: { stroke: "#2f9e6b", width: 1.8, dash: "6 4" },
-};
+// Keep the equipment and its labels in view, with room above each text anchor.
+function equipmentView(drawing) {
+  const { min_x, min_y, max_x, max_y } = drawing.bounds;
+  let bottom = Infinity;
+  let top = -Infinity;
+  for (const entity of drawing.entities) {
+    if (entity.layer === "WALLS") continue;
+    for (const [, y] of entity.points) {
+      bottom = Math.min(bottom, y);
+      top = Math.max(top, y);
+    }
+  }
+  if (!Number.isFinite(top)) {
+    bottom = min_y;
+    top = max_y;
+  }
+  for (const { y } of drawing.labels) {
+    bottom = Math.min(bottom, y);
+    top = Math.max(top, y);
+  }
+  return [min_x, -top - 24, max_x - min_x, top - bottom + 36].join(" ");
+}
 
-/**
- * CAD drawing with one clickable Conv1 overlay. The two numbers drawn next to the
- * signal labels come from the same observation payload as the inspector panel.
- */
+function SignalReading({ binding, signal, unit, limit }) {
+  if (!binding?.found) {
+    return <div className="reading missing">{binding?.label} · no drawing label</div>;
+  }
+  const shown = formatValue(signal);
+  return (
+    <div className="reading">
+      <span>{binding.label}</span>
+      <strong>{shown}{shown !== "\u2014" && <small> {unit}</small>}</strong>
+      <div className="scale" aria-hidden="true">
+        {signal?.state === "VALID" && <i style={{ width: `${Math.max(0, Math.min(100, signal.value / limit * 100))}%` }} />}
+      </div>
+    </div>
+  );
+}
+
 export default function DrawingCanvas({ drawing, observation, selected, onSelect }) {
   if (!drawing) return <div className="canvas-empty">Loading drawing</div>;
-  const { min_x, min_y, max_x, max_y } = drawing.bounds;
-  const pad = 20;
-  const box = [min_x - pad, -(max_y + pad), max_x - min_x + 2 * pad, max_y - min_y + 2 * pad];
   const byLabel = Object.fromEntries(drawing.binding.map((b) => [b.label, b]));
-  const conv = byLabel.Conv1;
   const signals = observation?.signals;
-  const readings = [
-    { key: "QueueDepth", unit: "items", signal: signals?.queue_depth },
-    { key: "TargetSpeedPct", unit: "%", signal: signals?.target_speed_pct },
-  ];
+  const conv = byLabel.Conv1;
 
   return (
-    <svg className="canvas" viewBox={box.join(" ")} role="img" aria-label="Conv1 lab drawing">
-      <g transform="scale(1,-1)">
-        {drawing.entities.map((entity, index) => {
-          const style = LAYER_STYLE[entity.layer] ?? LAYER_STYLE.WALLS;
-          const points = entity.points.map((p) => p.join(",")).join(" ");
-          const Shape = entity.closed ? "polygon" : "polyline";
-          return (
-            <Shape key={index} points={points} fill="none" stroke={style.stroke}
-              strokeWidth={style.width} strokeDasharray={style.dash} />
-          );
-        })}
-      </g>
-      {drawing.labels.map((label, index) => (
-        <text key={index} x={label.x} y={-label.y} className="cad-label">{label.cad_label}</text>
-      ))}
-      {conv?.found && (
-        <g className={`conv-hit${selected ? " selected" : ""}`} tabIndex={0} role="button"
-          aria-label="Select Conv1" onClick={onSelect}
-          onKeyDown={(e) => (e.key === "Enter" || e.key === " ") && onSelect()}>
-          <rect x={160} y={-270} width={480} height={100} rx={6} />
+    <div className="canvas">
+      <SignalReading binding={byLabel.QueueDepth} signal={signals?.queue_depth} unit="items" limit={20} />
+      <svg className="drawing" viewBox={equipmentView(drawing)} role="group" aria-label="Conv1 lab drawing">
+        <defs>
+          <linearGradient id="roller" x1="0" y1="0" x2="0" y2="1">
+            <stop stopColor="#9fbddc" /><stop offset=".65" stopColor="#f6fbff" /><stop offset="1" stopColor="#c2d4e7" />
+          </linearGradient>
+          <linearGradient id="bin" x1="0" y1="0" x2="0" y2="1">
+            <stop stopColor="#0c59bb" /><stop offset="1" stopColor="#58b5f4" />
+          </linearGradient>
+        </defs>
+        <g transform="scale(1,-1)">
+          {drawing.entities.map((entity, index) => {
+            const points = entity.points.map((p) => p.join(",")).join(" ");
+            const Shape = entity.closed ? "polygon" : "polyline";
+            return <Shape key={index} className={`cad ${entity.layer} ${entity.kind}`} points={points} />;
+          })}
         </g>
-      )}
-      {readings.map(({ key, unit, signal }) => {
-        const anchor = byLabel[key];
-        if (!anchor?.found) {
-          return anchor ? <text key={key} x={20} y={-20} className="reading missing">{key}: no drawing label</text> : null;
-        }
-        const shown = formatValue(signal);
-        return (
-          <text key={key} x={anchor.x} y={-(anchor.y + 150)} className="reading">
-            {shown}{shown === "\u2014" ? "" : ` ${unit}`}
-          </text>
-        );
-      })}
-    </svg>
+        {drawing.labels.map(({ cad_label, x, y }, index) => {
+          // The two bound names appear at full size beside the drawing.
+          if (cad_label === "QueueDepth" || cad_label === "TargetSpeedPct") return null;
+          return <text key={index} className="cad-label" x={x} y={-y}>{cad_label}</text>;
+        })}
+        {conv?.found && (
+          <g className={`conv-hit${selected ? " selected" : ""}`} tabIndex={0} role="button"
+            aria-label="Select Conv1" onClick={onSelect}
+            onKeyDown={(e) => {
+              if (e.key === "Enter" || e.key === " ") {
+                e.preventDefault();
+                onSelect();
+              }
+            }}>
+            <rect x={160} y={-270} width={480} height={100} rx={8} />
+          </g>
+        )}
+      </svg>
+      <SignalReading binding={byLabel.TargetSpeedPct} signal={signals?.target_speed_pct} unit="%" limit={100} />
+    </div>
   );
 }
