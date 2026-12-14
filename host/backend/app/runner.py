@@ -68,12 +68,18 @@ def qnx_env() -> dict:
         parsed = dict(line.split("=", 1) for line in out.splitlines() if "=" in line)
         if not parsed:
             raise ProjectError(503, "QNX_SDP_ENV_EMPTY")
-        _qnx_env = {**os.environ, **parsed}
+        if windows:
+            base = {k.upper(): v for k, v in os.environ.items()}
+            parsed = {k.upper(): v for k, v in parsed.items()}
+        else:
+            base = dict(os.environ)
+        _qnx_env = {**base, **parsed}
     return _qnx_env
 
 
 def _which(name: str, env: dict | None = None) -> str:
-    path = (env or os.environ).get("PATH") or (env or os.environ).get("Path")
+    src = env or os.environ
+    path = next((v for k, v in src.items() if k.upper() == "PATH"), None) if os.name == "nt" else src.get("PATH")
     return shutil.which(name, path=path) or name
 
 
@@ -114,9 +120,25 @@ def _plink_prefix(extra: str = "plink") -> list[str]:
     tail = ["-P", g["port"], "-pw", g["password"], f"{g['user']}@{g['host']}"]
     if key not in _hostkeys:
         probe_cmd = [_putty("plink"), "-batch"] + tail + ["true"]
-        probe = subprocess.run(probe_cmd, capture_output=True, text=True, timeout=20, errors="replace")
+        try:
+            probe = subprocess.run(probe_cmd, capture_output=True, text=True, timeout=20, errors="replace")
+        except FileNotFoundError:
+            raise ProjectError(
+                503,
+                "PUTTY_NOT_FOUND",
+                hint="Install PuTTY (plink.exe/pscp.exe) or set PUTTY_DIR.",
+            ) from None
+        except (subprocess.TimeoutExpired, OSError):
+            raise ProjectError(
+                503,
+                "GUEST_UNREACHABLE",
+                hint="Start the QNX 8.0 QEMU guest (scripts/run_qemu.ps1) and verify SSH on 127.0.0.1:2222.",
+            ) from None
         match = re.search(r"SHA256:[A-Za-z0-9+/=]+", probe.stderr + probe.stdout)
-        _hostkeys[key] = ["-hostkey", match.group(0)] if (probe.returncode != 0 and match) else []
+        if probe.returncode == 0 or match:
+            _hostkeys[key] = ["-hostkey", match.group(0)] if (probe.returncode != 0 and match) else []
+        else:
+            return base + tail
     return base + _hostkeys[key] + tail
 
 
@@ -171,8 +193,14 @@ def build(project_id: str, target: str) -> dict:
         "binary_size": None, "remote_path": None, "commands": [],
         "created_at": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
     }
+    projects.save_build(project_id, record, src["content"])
     if target == LIVE:
-        env = qnx_env()
+        try:
+            env = qnx_env()
+        except ProjectError as exc:
+            record.update(status="compile_failed", failed_stage="compile", error_reason=exc.reason)
+            projects.save_build(project_id, record, src["content"])
+            raise
         out_name = "conv1_app"
         argv = [_which("qcc", env), "-Vgcc_ntox86_64", "-Wall", "-Wextra", "-O2",
                 "main.c", "control.c", "-o", out_name]
@@ -193,15 +221,24 @@ def build(project_id: str, target: str) -> dict:
     if target == LIVE:
         remote_dir = f"/tmp/qnx2studio/{project_id}/{build_id}"
         remote = f"{remote_dir}/conv1_app"
-        steps = [
-            _plink("deploy_mkdir", f"mkdir -p {remote_dir}"),
-        ]
-        if steps[0]["ok"]:
-            steps.append(_pscp("deploy_copy", binary, remote))
-        if steps[-1]["ok"]:
-            steps.append(_plink("deploy_chmod", f"chmod +x {remote} && ls -l {remote}"))
-        if steps[-1]["ok"]:
-            steps.append(_plink("deploy_verify", f"shasum -a 256 {remote}"))
+        steps: list[dict] = []
+        stage = "deploy_mkdir"
+        try:
+            steps.append(_plink("deploy_mkdir", f"mkdir -p {remote_dir}"))
+            if steps[-1]["ok"]:
+                stage = "deploy_copy"
+                steps.append(_pscp("deploy_copy", binary, remote))
+            if steps[-1]["ok"]:
+                stage = "deploy_chmod"
+                steps.append(_plink("deploy_chmod", f"chmod +x {remote} && ls -l {remote}"))
+            if steps[-1]["ok"]:
+                stage = "deploy_verify"
+                steps.append(_plink("deploy_verify", f"shasum -a 256 {remote}"))
+        except ProjectError as exc:
+            record["commands"].extend(steps)
+            record.update(status="deploy_failed", failed_stage=stage, error_reason=exc.reason)
+            projects.save_build(project_id, record, src["content"])
+            raise
         record["commands"].extend(steps)
         last = steps[-1]
         remote_sha = last["stdout"].split()[0] if last["ok"] and last["stdout"].split() else None
@@ -246,7 +283,7 @@ def _pick_build(project_id: str, target: str, build_id: str | None) -> dict:
     return build_rec
 
 
-def _preflight_live(build_rec: dict, publish_input: bool) -> None:
+def _preflight_live(project_id: str, build_rec: dict, publish_input: bool) -> None:
     """Verify guest reachability, common QNX tools, deployed app binary, and services before publishing input."""
     remote_path = build_rec.get("remote_path") or ""
     if not REMOTE_APP_RE.match(remote_path):
@@ -269,9 +306,15 @@ def _preflight_live(build_rec: dict, publish_input: bool) -> None:
         "|| pidin -F '%n' 2>/dev/null | tr -d ' ' | grep -Eq '(^|/)qpp_adaptor$') "
         "&& echo SVC_ADAPTOR=1 || echo SVC_ADAPTOR=0"
     )
-    probe = _plink("preflight", cmd, timeout=15)
+    try:
+        probe = _plink("preflight", cmd, timeout=15)
+    except ProjectError as exc:
+        if exc.reason == "GUEST_UNREACHABLE":
+            projects.invalidate_session_run(project_id, LIVE, "RECONNECTED_UNVERIFIED")
+        raise
     out = probe.get("stdout") or ""
     if "PROBE_OK" not in out:
+        projects.invalidate_session_run(project_id, LIVE, "RECONNECTED_UNVERIFIED")
         raise ProjectError(
             503,
             "GUEST_UNREACHABLE",
@@ -312,6 +355,7 @@ def _preflight_live(build_rec: dict, publish_input: bool) -> None:
     if flags.get("SVC_ADAPTOR") != "1":
         stopped.append("qpp_adaptor")
     if stopped:
+        projects.invalidate_session_run(project_id, LIVE, "RECONNECTED_UNVERIFIED")
         raise ProjectError(
             503,
             "GUEST_SERVICES_STOPPED",
@@ -319,6 +363,69 @@ def _preflight_live(build_rec: dict, publish_input: bool) -> None:
             hint=f"Required QNX guest services are not running ({', '.join(stopped)}). "
                  f"Start them with scripts/guest_services.ps1 -Profile lab.",
         )
+
+
+def _is_valid_app_record(obj, run_id: str, build_id: str, exit_code: int) -> bool:
+    if not isinstance(obj, dict):
+        return False
+    if obj.get("run_id") != run_id or obj.get("build_id") != build_id:
+        return False
+    ok = obj.get("ok")
+    write_ok = obj.get("write_ok")
+    if not isinstance(ok, bool) or not isinstance(write_ok, bool):
+        return False
+    if ok is True:
+        if exit_code != 0 or write_ok is not True:
+            return False
+        q = obj.get("input_queue_depth")
+        d = obj.get("decision_target_speed_pct")
+        if isinstance(q, bool) or not isinstance(q, int) or not 0 <= q <= 20:
+            return False
+        if isinstance(d, bool) or not isinstance(d, int) or not 0 <= d <= 100:
+            return False
+        if not isinstance(obj.get("observed_target_speed_pct"), str):
+            return False
+        return True
+    if exit_code == 0 or write_ok is not False:
+        return False
+    if not isinstance(obj.get("error_stage"), str) or not obj["error_stage"]:
+        return False
+    if not isinstance(obj.get("reason"), str) or not obj["reason"]:
+        return False
+    if "input_queue_depth" in obj:
+        q = obj["input_queue_depth"]
+        if isinstance(q, bool) or not isinstance(q, int):
+            return False
+    if "decision_target_speed_pct" in obj:
+        d = obj["decision_target_speed_pct"]
+        if isinstance(d, bool) or not isinstance(d, int):
+            return False
+    return True
+
+
+def _extract_app_output(stdout: str, run_id: str, build_id: str, exit_code: int) -> dict | None:
+    decoder = json.JSONDecoder()
+    for line in reversed(stdout.splitlines()):
+        stripped = line.rstrip()
+        if not stripped:
+            continue
+        try:
+            parsed = json.loads(stripped)
+            if _is_valid_app_record(parsed, run_id, build_id, exit_code):
+                return parsed
+        except ValueError:
+            pass
+        if stripped.endswith("}"):
+            pos = stripped.rfind("{")
+            while pos != -1:
+                try:
+                    parsed, end = decoder.raw_decode(stripped, pos)
+                    if end == len(stripped) and _is_valid_app_record(parsed, run_id, build_id, exit_code):
+                        return parsed
+                except ValueError:
+                    pass
+                pos = stripped.rfind("{", 0, pos)
+    return None
 
 
 @_guard
@@ -333,7 +440,7 @@ def run(project_id: str, target: str, build_id: str | None = None, publish_input
         raise ProjectError(400, "INVALID_OUT_PATH")
     build_rec = _pick_build(project_id, target, build_id)
     if target == LIVE:
-        _preflight_live(build_rec, publish_input)
+        _preflight_live(project_id, build_rec, publish_input)
     build_id = build_rec["build_id"]
     run_id = projects.new_run_id(project_id)
     folder = projects.project_dir(project_id)
@@ -375,17 +482,16 @@ def run(project_id: str, target: str, build_id: str | None = None, publish_input
         step = _exec("run_app", argv, timeout=30)
     record["commands"].append(step)
     record["exit_code"] = step["exit_code"]
-    app = None
-    for line in reversed(step["stdout"].strip().splitlines()):
-        try:
-            app = json.loads(line)
-            break
-        except ValueError:
-            continue
+    app = _extract_app_output(step["stdout"], run_id, build_id, step["exit_code"])
     record["app_output"] = app
     reader = (lambda: observe.read_live_signals()) if target == LIVE else (lambda: observe.read_mock_signals(folder))
     if not isinstance(app, dict):
-        return _finish(record, folder, reader, "failed", "run_app", "APP_OUTPUT_INVALID" if step["ok"] else "APP_START_FAILED")
+        not_started = (not step["ok"]) and (step["exit_code"] in (-1, 64, 126, 127)) and not step["stdout"].strip()
+        if not_started:
+            record["write_ok"] = False
+            return _finish(record, folder, reader, "failed", "run_app", "APP_START_FAILED")
+        record["write_ok"] = None
+        return _finish(record, folder, reader, "failed", "run_app", "APP_OUTPUT_INVALID")
     depth = app.get("input_queue_depth")
     if isinstance(depth, int) and not isinstance(depth, bool):
         record["input"]["app_queue_depth"] = depth
@@ -418,7 +524,7 @@ def _finish(record: dict, folder: Path, reader, status: str, stage: str | None, 
         observed=observed,
         # A value in QPP only belongs to this run when it succeeded, wrote it, and inputs/outputs match.
         value_attributed_to_run=bool(
-            status == "ok" and record["write_ok"] and input_ok and speed["state"] == "VALID" and speed["value"] == decision
+            status == "ok" and record["write_ok"] is True and input_ok and speed["state"] == "VALID" and speed["value"] == decision
         ),
         finished_at=time.strftime("%Y-%m-%dT%H:%M:%S%z"),
     )

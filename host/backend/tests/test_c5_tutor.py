@@ -85,7 +85,7 @@ def test_three_providers_use_standard_http_and_thread_continues_across_a_to_b(en
     consent(client, lab.pid)
     for provider in ("gemini", "openai", "anthropic"):
         client.put("/api/secrets/tutor", json={"provider": provider, "key": KEY + provider})
-    expect = {"gemini": "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent",
+    expect = {"gemini": "https://generativelanguage.googleapis.com/v1beta/models/gemini-flash-latest:generateContent",
               "openai": "https://api.openai.com/v1/chat/completions",
               "anthropic": "https://api.anthropic.com/v1/messages"}
     for provider, url in expect.items():

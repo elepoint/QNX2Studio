@@ -16,9 +16,9 @@ from . import projects
 from .projects import ProjectError
 
 PROVIDERS = {
-    "gemini": {"env": "GEMINI_API_KEY", "default_model": "gemini-2.5-flash"},
+    "gemini": {"env": "GEMINI_API_KEY", "default_model": "gemini-flash-latest"},
     "openai": {"env": "OPENAI_API_KEY", "default_model": "gpt-4o-mini"},
-    "anthropic": {"env": "ANTHROPIC_API_KEY", "default_model": "claude-3-5-haiku-latest"},
+    "anthropic": {"env": "ANTHROPIC_API_KEY", "default_model": "claude-haiku-4-5"},
 }
 LOOPBACK_HOSTS = {"127.0.0.1", "::1", "localhost", "testclient"}  # "testclient" is Starlette's in-process client
 KEY_RE = re.compile(r"^[\x21-\x7e]{8,512}$")

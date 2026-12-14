@@ -294,3 +294,33 @@ def test_failure_explain_mismatch_legacy_and_compare_fields(runtime, monkeypatch
     })
     cmp_leg = client.get(f"/api/projects/{lab.pid}/compare", params={"run_a": "run-092", "run_b": ok_11["run_id"]}).json()
     assert cmp_leg["a"]["app_input"] is None and cmp_leg["same_input"] is False
+
+
+def test_explain_labels_mock_files_vs_qpp_by_target(runtime, monkeypatch):
+    client = make_client()
+    lab = Lab(client)
+    b = lab.build("unsigned choose_speed_pct(unsigned q) { return q * 10u; }\n")
+    ok_mock = lab.run(10, b)
+    fail_mock = lab.run(11, b)
+
+    mock_ex = lab.explain(fail_mock["run_id"], target=MOCK)
+    mock_dump = json.dumps(mock_ex)
+    assert "Mock file" in mock_dump
+    assert "mock_io/queue_depth.txt" in mock_dump
+    assert "QPP" not in mock_dump
+    assert step(mock_ex, "read")["published_by"] == "mock_io/queue_depth.txt"
+
+    mock_obs = lab.explain(target=MOCK)
+    if mock_obs["mode"] == "OBSERVED_ONLY":
+        assert "QPP" not in json.dumps(mock_obs)
+
+    from app import observe, projects
+    fake = FakeLive()
+    fake.q, fake.s = "11", "100"
+    monkeypatch.setattr(observe, "adaptor_get", fake.get)
+    projects.save_run(lab.pid, {**ok_mock, "run_id": "run-098", "target": LIVE})
+    projects.save_run(lab.pid, {**fail_mock, "run_id": "run-099", "target": LIVE})
+    live_ex = lab.explain("run-099", target=LIVE)
+    assert "QPP currently shows 100" in (step(live_ex, "wrote")["current_value_note"] or "")
+    assert "QPP re-read" in step(live_ex, "read")["text"]
+    assert step(live_ex, "read")["published_by"] == "lab_input tool"

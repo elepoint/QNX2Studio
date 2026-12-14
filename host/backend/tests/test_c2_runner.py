@@ -292,7 +292,12 @@ def test_input_publish_and_app_start_failures_and_input_mismatch(runtime, monkey
     def mismatch_exec(stage, argv, *, env=None, cwd=None, timeout=60):
         io = observe.mock_io_dir(projects.project_dir(pid))
         (io / "target_speed_pct.txt").write_text("100\n", encoding="ascii")
-        line = '{"ok":true,"run_id":"x","build_id":"b","input_queue_depth":10,"decision_target_speed_pct":100,"write_ok":true,"observed_target_speed_pct":"100"}'
+        run_id = argv[argv.index("--run-id") + 1]
+        build_id = argv[argv.index("--build-id") + 1]
+        line = (
+            f'{{"ok":true,"run_id":"{run_id}","build_id":"{build_id}","input_queue_depth":10,'
+            f'"decision_target_speed_pct":100,"write_ok":true,"observed_target_speed_pct":"100"}}'
+        )
         return {"stage": stage, "argv": argv, "exit_code": 0, "stdout": line, "stderr": "", "ok": True, "seconds": 0}
 
     monkeypatch.setattr(runner, "_exec", mismatch_exec)

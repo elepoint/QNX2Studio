@@ -2,8 +2,10 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import DrawingCanvas from "./DrawingCanvas.jsx";
 import TutorPanel from "./TutorPanel.jsx";
 import {
-  TARGETS, accessBadge, describeObservation, describeSignalSource, diffKinds, formatCompareInput,
-  formatValue, locateFunction, makeGate, parseQueue, runsForTarget, saveStateLabel,
+  TARGETS, accessBadge, buildDisconnectedObservation, buildRefreshingObservation,
+  currentValueNoteForStep, describeObservation, describeSignalSource, diffKinds,
+  formatCompareInput, formatValue, formatWriteStatus, locateFunction, makeGate,
+  observedNowText, parseQueue, runsForTarget, saveStateLabel,
 } from "./studioUtils.js";
 
 async function api(path, options = {}) {
@@ -41,14 +43,43 @@ export default function App() {
   const [selected, setSelected] = useState(true);
   const [message, setMessage] = useState(null);
   const [busy, setBusy] = useState(false);
+  const [modalSaving, setModalSaving] = useState(false);
+  const [reloading, setReloading] = useState(false);
   const [pending, setPending] = useState(null);
   const [openSeq, setOpenSeq] = useState(0);
+  const [scopeSeq, setScopeSeq] = useState(0);
+  const [activeTab, setActiveTab] = useState("analysis");
+  const [assistantOpen, setAssistantOpen] = useState(false);
   const gate = useRef(makeGate());
+  const saveGate = useRef(makeGate());
+  const sourceWriteGate = useRef(makeGate());
+  const projGate = useRef(makeGate());
+  const drawingGate = useRef(makeGate());
   const explainGate = useRef(makeGate());
   const compareGate = useRef(makeGate());
   const obsGate = useRef(makeGate());
   const loadGate = useRef(makeGate());
   const scope = useRef(0);
+  const pendingSeqRef = useRef(0);
+  const projectIdRef = useRef(null);
+  const textRef = useRef("");
+  const targetTouchedRef = useRef(false);
+
+  const updateText = useCallback((next) => {
+    textRef.current = next;
+    setText(next);
+  }, []);
+
+  const bumpScope = useCallback((syncState = true) => {
+    scope.current = gate.current.next();
+    saveGate.current.next();
+    projGate.current.next();
+    explainGate.current.next();
+    compareGate.current.next();
+    obsGate.current.next();
+    if (syncState) setScopeSeq(scope.current);
+    return scope.current;
+  }, []);
 
   // A selected run only counts for the project and target it was chosen under.
   const selectedRun = selection && selection.target === target && selection.project === project?.project_id ? selection.id : null;
@@ -59,39 +90,49 @@ export default function App() {
 
   const dirty = source !== null && text !== source.content;
   const projectId = project?.project_id;
+  projectIdRef.current = projectId;
 
   const guarded = useCallback((token, fn) => (...args) => { if (gate.current.isCurrent(token)) fn(...args); }, []);
 
   // Every project or target switch starts a new scope; answers from older scopes are dropped.
   const refreshProject = useCallback(async (id, tgt, token) => {
-    const ok = (fn) => guarded(token, fn);
+    if (!id || !gate.current.isCurrent(token)) return;
+    const reqToken = projGate.current.next();
     try {
       const [p, r] = await Promise.all([api(`/projects/${id}`), api(`/projects/${id}/runs`)]);
-      ok(() => { setProject(p); setRuns(r); })();
-    } catch (e) { ok(() => setMessage(`Could not load project: ${e.message}`))(); }
-  }, [guarded]);
+      if (gate.current.isCurrent(token) && projGate.current.isCurrent(reqToken)) {
+        setProject(p); setRuns(r);
+      }
+    } catch (e) {
+      if (gate.current.isCurrent(token) && projGate.current.isCurrent(reqToken)) {
+        setMessage(`Could not load project: ${e.message}`);
+      }
+    }
+  }, []);
 
-  const refreshObservation = useCallback(async () => {
-    if (!projectId) return;
-    const scopeToken = scope.current;
+  const refreshObservation = useCallback(async (pid = projectId, tgt = target, scopeToken = scope.current) => {
+    if (!pid || !gate.current.isCurrent(scopeToken)) return;
     const reqToken = obsGate.current.next();
     try {
-      const obs = await api(`/observe/conv1?project_id=${projectId}&target=${target}`);
-      if (gate.current.isCurrent(scopeToken) && obsGate.current.isCurrent(reqToken)) setObservation(obs);
+      const obs = await api(`/observe/conv1?project_id=${pid}&target=${tgt}`);
+      if (gate.current.isCurrent(scopeToken) && obsGate.current.isCurrent(reqToken)) {
+        setObservation(obs);
+        setMessage((m) => (m && m.startsWith("Observation failed:") ? null : m));
+      }
     } catch (e) {
       if (gate.current.isCurrent(scopeToken) && obsGate.current.isCurrent(reqToken)) {
+        setObservation((prev) => buildDisconnectedObservation(prev, pid, tgt));
         setMessage(`Observation failed: ${e.message}`);
       }
     }
   }, [projectId, target]);
 
-  const refreshExplain = useCallback(async (runId) => {
-    if (!projectId) return;
-    const scopeToken = scope.current;
+  const refreshExplain = useCallback(async (runId, pid = projectId, tgt = target, scopeToken = scope.current) => {
+    if (!pid || !gate.current.isCurrent(scopeToken)) return;
     const reqToken = explainGate.current.next();
     try {
-      const qs = `target=${target}${runId ? `&run_id=${runId}` : ""}`;
-      const data = await api(`/projects/${projectId}/explain?${qs}`);
+      const qs = `target=${tgt}${runId ? `&run_id=${runId}` : ""}`;
+      const data = await api(`/projects/${pid}/explain?${qs}`);
       if (gate.current.isCurrent(scopeToken) && explainGate.current.isCurrent(reqToken)) setExplanation(data);
     } catch (e) {
       if (gate.current.isCurrent(scopeToken) && explainGate.current.isCurrent(reqToken)) setExplanation(null);
@@ -101,53 +142,86 @@ export default function App() {
   useEffect(() => {
     api("/templates").then(setTemplates).catch(() => {});
     api("/projects").then(setProjects).catch(() => {});
-    api("/mode").then((m) => setTarget(m.live_target_mode ? "LIVE_QNX" : "MOCK_QNX")).catch(() => {});
+    api("/mode").then((m) => {
+      if (!targetTouchedRef.current) setTarget(m.live_target_mode ? "LIVE_QNX" : "MOCK_QNX");
+    }).catch(() => {});
   }, []);
 
   useEffect(() => {
-    scope.current = gate.current.next();
-    explainGate.current.next();
-    compareGate.current.next();
-    obsGate.current.next();
+    const token = bumpScope(false);
     setBusy(false);
+    setModalSaving(false);
+    setReloading(false);
+    setMessage(null);
+    setActiveTab("analysis");
     setObservation(null); setExplanation(null); setSelection(null); setComparison(null); setCmpA(null); setCmpB(null); setEvidence(null);
     if (projectId) {
-      refreshProject(projectId, target, scope.current);
+      refreshProject(projectId, target, token);
     }
-  }, [projectId, target, openSeq, refreshProject]);
+  }, [projectId, target, openSeq, bumpScope, refreshProject]);
 
   useEffect(() => {
     if (!projectId) return undefined;
-    refreshObservation();
-    const timer = setInterval(refreshObservation, 3000);
+    const token = scope.current;
+    refreshObservation(projectId, target, token);
+    const timer = setInterval(() => refreshObservation(projectId, target, token), 3000);
     return () => clearInterval(timer);
-  }, [projectId, target, openSeq, refreshObservation]);
-
-  useEffect(() => { refreshExplain(selectedRun); }, [refreshExplain, selectedRun, runs.length, openSeq]);
+  }, [projectId, target, openSeq, scopeSeq, refreshObservation]);
 
   useEffect(() => {
-    if (!projectId) { setDrawing(null); return; }
-    const token = scope.current;
-    api(`/projects/${projectId}/drawing`).then(guarded(token, setDrawing)).catch(() => {});
-  }, [projectId, guarded]);
+    refreshExplain(selectedRun, projectId, target, scope.current);
+  }, [refreshExplain, selectedRun, projectId, target, runs.length, openSeq, scopeSeq]);
+
+  useEffect(() => {
+    if (!projectId) {
+      drawingGate.current.next();
+      setDrawing(null);
+      return;
+    }
+    const drawToken = drawingGate.current.next();
+    api(`/projects/${projectId}/drawing`)
+      .then((d) => {
+        if (drawingGate.current.isCurrent(drawToken)) setDrawing(d);
+      })
+      .catch(() => {});
+  }, [projectId, openSeq]);
 
   async function loadProject(id) {
+    bumpScope(false);
+    drawingGate.current.next();
+    sourceWriteGate.current.next();
+    setBusy(false);
+    setModalSaving(false);
+    setReloading(false);
     const loadToken = loadGate.current.next();
     try {
       const [p, s] = await Promise.all([api(`/projects/${id}`), api(`/projects/${id}/source`)]);
       if (!loadGate.current.isCurrent(loadToken)) return;
-      setProject(p); setRuns(p.runs ?? []); setSource(s); setText(s.content); setConflict(null); setMessage(null);
+      projectIdRef.current = id;
+      bumpScope(false);
+      setProject(p); setRuns(p.runs ?? []); setSource({ ...s, project_id: id }); updateText(s.content);
+      setConflict(null); setMessage(null); setPending(null); setBusy(false);
       setEvidence(null); setSelection(null); setCmpA(null); setCmpB(null); setComparison(null);
-      setExplanation(null); setObservation(null);
+      setExplanation(null); setObservation(null); setDrawing(null);
+      setActiveTab("analysis");
       setOpenSeq((n) => n + 1);
       setView("work");
     } catch (e) {
-      if (loadGate.current.isCurrent(loadToken)) setMessage(`Could not load project: ${e.message}`);
+      if (loadGate.current.isCurrent(loadToken)) {
+        setScopeSeq(scope.current);
+        setMessage(`Could not load project: ${e.message}`);
+      }
     }
   }
 
   function leaveGuard(action) {
-    if (dirty) setPending(() => action); else action();
+    if (modalSaving) return;
+    if (dirty) {
+      pendingSeqRef.current += 1;
+      setPending(() => action);
+    } else {
+      action();
+    }
   }
 
   async function createProject() {
@@ -160,39 +234,121 @@ export default function App() {
     setBusy(false);
   }
 
-  async function save(force = false) {
+  async function saveSource({ force = false, scopeToken = scope.current, manageBusy = true } = {}) {
+    const targetPid = projectId;
+    const expectedSha = source?.sha256;
+    const draft = textRef.current;
+    if (!targetPid || !source || source.project_id !== targetPid || !gate.current.isCurrent(scopeToken)) {
+      return { ok: false, stale: true };
+    }
+    const saveToken = saveGate.current.next();
+    const writeToken = sourceWriteGate.current.next();
+    if (manageBusy) setBusy(true);
     try {
-      const saved = await api(`/projects/${projectId}/source`, {
-        method: "PUT", body: { content: text, expected_sha256: source.sha256, force },
+      const saved = await api(`/projects/${targetPid}/source`, {
+        method: "PUT", body: { content: draft, expected_sha256: expectedSha, force },
       });
-      setSource(saved); setConflict(null); setMessage("Saved.");
-      return true;
+      if (!gate.current.isCurrent(scopeToken) || !saveGate.current.isCurrent(saveToken)) {
+        if (projectIdRef.current === targetPid && sourceWriteGate.current.isCurrent(writeToken)) {
+          setSource({ ...saved, project_id: targetPid });
+          setConflict(null);
+          setMessage(textRef.current !== saved.content ? "Earlier save completed on disk; editor differs from disk." : "Saved.");
+        }
+        return { ok: false, stale: true };
+      }
+      setSource({ ...saved, project_id: targetPid });
+      setConflict(null);
+      const editedDuringSave = textRef.current !== draft;
+      setMessage(editedDuringSave ? "Saved earlier edit; unsaved changes remain." : "Saved.");
+      return { ok: true, saved, draft, editedDuringSave };
     } catch (e) {
-      if (e.status === 409) { setConflict(e.body); setMessage("control.c changed on disk outside the workbench."); }
-      else setMessage(`Save failed: ${e.body?.reason ?? e.message}`);
-      return false;
+      if (gate.current.isCurrent(scopeToken) && saveGate.current.isCurrent(saveToken)) {
+        if (e.status === 409) {
+          setConflict({ ...e.body, project_id: targetPid });
+          setMessage("control.c changed on disk outside the workbench.");
+        } else {
+          setMessage(`Save failed: ${e.body?.reason ?? e.message}`);
+        }
+        return { ok: false, stale: false };
+      }
+      if (e.status === 409 && projectIdRef.current === targetPid && sourceWriteGate.current.isCurrent(writeToken)) {
+        setConflict({ ...e.body, project_id: targetPid });
+        setMessage("control.c changed on disk outside the workbench.");
+      }
+      return { ok: false, stale: true };
+    } finally {
+      if (manageBusy && gate.current.isCurrent(scopeToken) && saveGate.current.isCurrent(saveToken)) {
+        setBusy(false);
+      }
     }
   }
 
+  async function save(force = false) {
+    const res = await saveSource({ force });
+    return res.ok;
+  }
+
   async function reloadFromDisk() {
-    const s = await api(`/projects/${projectId}/source`);
-    setSource(s); setText(s.content); setConflict(null); setMessage("Loaded the file from disk.");
+    const targetPid = projectId;
+    const scopeToken = scope.current;
+    if (!targetPid || !gate.current.isCurrent(scopeToken)) return;
+    const startDraft = textRef.current;
+    const saveToken = saveGate.current.next();
+    const writeToken = sourceWriteGate.current.next();
+    setReloading(true);
+    setBusy(true);
+    try {
+      const s = await api(`/projects/${targetPid}/source`);
+      if (!gate.current.isCurrent(scopeToken) || !saveGate.current.isCurrent(saveToken) || !sourceWriteGate.current.isCurrent(writeToken)) return;
+      if (textRef.current !== startDraft) {
+        setMessage("Reload cancelled because control.c changed while reloading.");
+        return;
+      }
+      setSource({ ...s, project_id: targetPid });
+      updateText(s.content);
+      setConflict(null);
+      setMessage("Loaded the file from disk.");
+    } catch (e) {
+      if (gate.current.isCurrent(scopeToken) && saveGate.current.isCurrent(saveToken)) {
+        setMessage(`Reload failed: ${e.body?.reason ?? e.message}`);
+      }
+    } finally {
+      if (gate.current.isCurrent(scopeToken) && saveGate.current.isCurrent(saveToken)) {
+        setReloading(false);
+        setBusy(false);
+      }
+    }
   }
 
   async function buildDeploy() {
-    if (dirty && !(await save())) return;
+    const targetPid = projectId;
+    const targetTgt = target;
     const scopeToken = scope.current;
-    setBusy(true); setMessage(`Building for ${target} ...`);
+    if (!targetPid || !source || source.project_id !== targetPid || !gate.current.isCurrent(scopeToken)) return;
+    const isDirtyNow = textRef.current !== source.content;
+    setBusy(true);
     try {
-      const build = await api(`/projects/${projectId}/build`, { method: "POST", body: { target } });
+      if (isDirtyNow) {
+        const res = await saveSource({ force: false, scopeToken, manageBusy: false });
+        if (!res.ok || !gate.current.isCurrent(scopeToken)) return;
+        if (res.editedDuringSave) {
+          setMessage("control.c changed while saving; click Build & Deploy again.");
+          return;
+        }
+      }
+      if (!gate.current.isCurrent(scopeToken)) return;
+      setMessage(`Building for ${targetTgt} ...`);
+      const build = await api(`/projects/${targetPid}/build`, { method: "POST", body: { target: targetTgt } });
       if (!gate.current.isCurrent(scopeToken)) return;
       setEvidence({ kind: "build", record: build });
-      setMessage(build.status === "ready" ? `Build ${build.build_id} is ready on ${target}.`
+      if (build.status !== "ready") setActiveTab("evidence");
+      setMessage(build.status === "ready" ? `Build ${build.build_id} is ready on ${targetTgt}.`
         : `Build ${build.build_id} failed at ${build.failed_stage}. No older binary will be run.`);
-      await refreshProject(projectId, target, scopeToken);
+      await refreshProject(targetPid, targetTgt, scopeToken);
     } catch (e) {
       if (gate.current.isCurrent(scopeToken)) {
-        setMessage(e.body?.reason === "INCOMPLETE_STARTER" ? e.body.hint : `Build refused: ${e.body?.reason ?? e.message}`);
+        const hint = e.body?.hint ? ` — ${e.body.hint}` : "";
+        setMessage(e.body?.reason === "INCOMPLETE_STARTER" ? e.body.hint : `Build refused: ${e.body?.reason ?? e.message}${hint}`);
       }
     } finally {
       if (gate.current.isCurrent(scopeToken)) setBusy(false);
@@ -202,17 +358,22 @@ export default function App() {
   async function publishAndRun() {
     const depth = parseQueue(queueText);
     if (depth === null) { setMessage("Queue depth must be a whole number from 0 to 20."); return; }
+    const targetPid = projectId;
+    const targetTgt = target;
     const scopeToken = scope.current;
-    setBusy(true); setMessage(`Publishing ${depth} and running on ${target} ...`);
+    if (!targetPid || !gate.current.isCurrent(scopeToken)) return;
+    setBusy(true); setMessage(`Publishing ${depth} and running on ${targetTgt} ...`);
     try {
-      const run = await api(`/projects/${projectId}/run`, { method: "POST", body: { target, publish_input: true, queue_depth: depth } });
+      const run = await api(`/projects/${targetPid}/run`, { method: "POST", body: { target: targetTgt, publish_input: true, queue_depth: depth } });
       if (!gate.current.isCurrent(scopeToken)) return;
       setEvidence({ kind: "run", record: run });
-      setSelectedRun(run.run_id);
+      setSelection({ target: targetTgt, project: targetPid, id: run.run_id });
+      setActiveTab("analysis");
       setMessage(run.status === "ok" ? `Run ${run.run_id}: target ${run.decision.target_speed_pct}%.`
         : `Run ${run.run_id} failed at ${run.error_stage}: ${run.reason}${run.exit_code !== null && run.exit_code !== undefined ? ` (exit ${run.exit_code})` : ""}.`);
-      await refreshProject(projectId, target, scopeToken);
-      refreshObservation();
+      await refreshProject(targetPid, targetTgt, scopeToken);
+      if (!gate.current.isCurrent(scopeToken)) return;
+      await refreshObservation(targetPid, targetTgt, scopeToken);
     } catch (e) {
       if (gate.current.isCurrent(scopeToken)) {
         const hint = e.body?.hint ? ` — ${e.body.hint}` : "";
@@ -224,8 +385,13 @@ export default function App() {
   }
 
   function selectRun(run) {
+    if (run.run_id !== selectedRun) {
+      explainGate.current.next();
+      setExplanation(null);
+    }
     setSelectedRun(run.run_id);
     setEvidence({ kind: "run", record: run });
+    setActiveTab("analysis");
   }
 
   function pickCompareA(id) {
@@ -242,11 +408,15 @@ export default function App() {
 
   async function compare() {
     if (!cmpA || !cmpB) return;
+    const targetPid = projectId;
     const scopeToken = scope.current;
     const reqToken = compareGate.current.next();
     try {
-      const data = await api(`/projects/${projectId}/compare?run_a=${cmpA}&run_b=${cmpB}`);
-      if (gate.current.isCurrent(scopeToken) && compareGate.current.isCurrent(reqToken)) setComparison(data);
+      const data = await api(`/projects/${targetPid}/compare?run_a=${cmpA}&run_b=${cmpB}`);
+      if (gate.current.isCurrent(scopeToken) && compareGate.current.isCurrent(reqToken)) {
+        setComparison(data);
+        setActiveTab("compare");
+      }
     } catch (e) {
       if (gate.current.isCurrent(scopeToken) && compareGate.current.isCurrent(reqToken)) {
         setComparison(null);
@@ -256,7 +426,12 @@ export default function App() {
   }
 
   function switchTarget(next) {
-    if (next !== target) setTarget(next);
+    targetTouchedRef.current = true;
+    if (next !== target) {
+      bumpScope(false);
+      setMessage(null);
+      setTarget(next);
+    }
   }
 
   const tRuns = useMemo(() => runsForTarget(runs, target).slice().reverse(), [runs, target]);
@@ -264,30 +439,42 @@ export default function App() {
   const where = useMemo(() => locateFunction(text), [text]);
   const readOnlyExample = templates[0]?.example_source;
 
+  const tabContext = activeTab === "analysis"
+    ? (explanation?.run_id ? `${explanation.run_id}${explanation.build_id ? ` \u00b7 ${explanation.build_id}` : ""}` : "Observed only")
+    : activeTab === "compare"
+      ? (comparison ? `${comparison.a.run_id} vs ${comparison.b.run_id}` : (cmpA || cmpB ? `${cmpA ?? "\u2014"} vs ${cmpB ?? "\u2014"}` : "Select A and B"))
+      : (evidence ? (evidence.kind === "build" ? `build ${evidence.record.build_id}` : `${evidence.record.run_id} \u00b7 ${evidence.record.build_id}`) : "No build or run yet");
+
   return (
-    <div className="app">
+    <div className={`app${view === "work" && project && source ? " is-work" : ""}`}>
       <header className="top">
         <strong className="brand">QNX2Studio</strong>
         <nav>
           {["learn", "create", "open"].map((v) => (
             <button key={v} className={view === v ? "on" : ""}
-              onClick={() => leaveGuard(() => { setView(v); if (v === "open") api("/projects").then(setProjects); })}>
+              onClick={() => leaveGuard(() => { setView(v); if (v === "open") api("/projects").then(setProjects).catch(() => {}); })}>
               {v[0].toUpperCase() + v.slice(1)}
             </button>
           ))}
-          {project && <button className={view === "work" ? "on" : ""} onClick={() => setView("work")}>Workbench</button>}
+          {project && <button className={view === "work" ? "on" : ""} onClick={() => { if (!modalSaving) setView("work"); }}>Workbench</button>}
         </nav>
         <div className="status-bar">
           {project && <span className="chip">{project.display_name}</span>}
           {project && <span className={`chip ${conflict ? "bad" : dirty ? "warn" : "ok"}`}>{saveStateLabel({ dirty, conflict: !!conflict })}</span>}
           <span className="chip">
             <label>Target{" "}
-              <select value={target} onChange={(e) => leaveGuard(() => switchTarget(e.target.value))}>
+              <select value={target} onChange={(e) => { const next = e.target.value; leaveGuard(() => switchTarget(next)); }}>
                 {TARGETS.map((t) => <option key={t}>{t}</option>)}
               </select>
             </label>
           </span>
           <span className="chip ok" title="Changes to the target are blocked in this mode">{accessBadge(observation)}</span>
+          {view === "work" && project && source && (
+            <button type="button" className={assistantOpen ? "on" : ""} aria-expanded={assistantOpen}
+              aria-controls="assistant-drawer" onClick={() => setAssistantOpen((v) => !v)}>
+              {assistantOpen ? "Hide Assistant" : "Assistant"}
+            </button>
+          )}
         </div>
       </header>
 
@@ -297,9 +484,37 @@ export default function App() {
         <div className="modal" role="dialog" aria-modal="true">
           <div className="modal-box">
             <p>You have unsaved changes in control.c.</p>
-            <button onClick={async () => { if (await save()) { const a = pending; setPending(null); a(); } else setPending(null); }}>Save and continue</button>
-            <button onClick={() => { const a = pending; setPending(null); setText(source.content); a(); }}>Discard changes</button>
-            <button onClick={() => setPending(null)}>Cancel</button>
+            <button disabled={busy || modalSaving} onClick={async () => {
+              const action = pending;
+              const scopeToken = scope.current;
+              const myPendingSeq = pendingSeqRef.current;
+              setModalSaving(true);
+              try {
+                const res = await saveSource({ force: false, scopeToken });
+                if (gate.current.isCurrent(scopeToken) && pendingSeqRef.current === myPendingSeq) {
+                  setPending(null);
+                  if (res.ok && !res.editedDuringSave) action();
+                }
+              } finally {
+                setModalSaving(false);
+              }
+            }}>Save and continue</button>
+            <button disabled={modalSaving} onClick={() => {
+              const action = pending;
+              pendingSeqRef.current += 1;
+              setPending(null);
+              bumpScope();
+              setBusy(false);
+              setReloading(false);
+              setConflict(null);
+              setObservation((prev) => buildRefreshingObservation(prev, projectId, target));
+              if (source) updateText(source.content);
+              action();
+            }}>Discard changes</button>
+            <button disabled={modalSaving} onClick={() => {
+              pendingSeqRef.current += 1;
+              setPending(null);
+            }}>Cancel</button>
           </div>
         </div>
       )}
@@ -350,81 +565,125 @@ export default function App() {
       )}
 
       {view === "work" && project && source && (
-        <main className="work">
-          <section className="panel editor">
-            <h2>src/control.c <small>{where ? `choose_speed_pct lines ${where.start}-${where.end}` : "choose_speed_pct not found"}</small></h2>
-            <textarea spellCheck={false} value={text} onChange={(e) => setText(e.target.value)} aria-label="control.c" />
-            {conflict && (
-              <div className="conflict" role="alert">
-                <p>The file on disk was changed outside the workbench. Nothing was overwritten.</p>
-                <button onClick={reloadFromDisk}>Load the disk version</button>
-                <button onClick={() => save(true)}>Overwrite disk with mine</button>
-                <button onClick={() => setConflict(null)}>Keep editing</button>
+        <div className="work-shell">
+          <main className="work-main">
+            <div className="work-top">
+              <section className="panel editor">
+                <h2>src/control.c <small>{where ? `choose_speed_pct lines ${where.start}-${where.end}` : "choose_speed_pct not found"}</small></h2>
+                <textarea readOnly={reloading} aria-busy={reloading || undefined} spellCheck={false} value={text} onChange={(e) => updateText(e.target.value)} aria-label="control.c" />
+                {conflict && (
+                  <div className="conflict" role="alert">
+                    <p>The file on disk was changed outside the workbench. Nothing was overwritten.</p>
+                    <button disabled={busy} onClick={reloadFromDisk}>Load the disk version</button>
+                    <button disabled={busy} onClick={() => save(true)}>Overwrite disk with mine</button>
+                    <button onClick={() => setConflict(null)}>Keep editing</button>
+                  </div>
+                )}
+                <div className="row">
+                  <button disabled={!dirty || busy} onClick={() => save()}>Save</button>
+                  <button disabled={busy} onClick={reloadFromDisk}>Reload from disk</button>
+                  <button className="primary" disabled={busy} onClick={buildDeploy}>Build &amp; Deploy</button>
+                </div>
+                <div className="row">
+                  <label>Queue depth (0-20) <input className="num" value={queueText} inputMode="numeric" onChange={(e) => setQueueText(e.target.value)} /></label>
+                  <button className="primary" disabled={busy} onClick={publishAndRun}>Publish Input &amp; Run</button>
+                </div>
+              </section>
+
+              <section className="panel board">
+                <h2>
+                  Conv1 <small className={`tone-${status.tone}`}>{status.text}</small>
+                  <small className="obs-time">
+                    {observation?.observed_at ? `Observed ${observation.observed_at}` : (observation?.last_observed_at ? `Last observed ${observation.last_observed_at}` : "")}
+                  </small>
+                </h2>
+                <DrawingCanvas drawing={drawing} observation={observation} selected={selected} onSelect={() => setSelected(true)} />
+                {selected && <Inspector observation={observation} where={where} project={project} runs={tRuns} />}
+              </section>
+            </div>
+
+            <section className="panel console">
+              <div className="console-runs">
+                <div className="console-runs-head">
+                  <h2>Runs on {target} <small>({tRuns.length})</small></h2>
+                  <button disabled={!cmpA || !cmpB} onClick={compare}>Compare A and B</button>
+                </div>
+                <div className="runs-scroll">
+                  {tRuns.length === 0 ? <p>No runs on {target} yet.</p> : (
+                    <table>
+                      <thead><tr><th>Run</th><th>Build</th><th>In</th><th>Out</th><th>Write</th><th>Result</th><th /></tr></thead>
+                      <tbody>
+                        {tRuns.map((r) => (
+                          <tr key={r.run_id} className={selectedRun === r.run_id ? "sel" : ""}>
+                            <td>{r.run_id}</td><td>{r.build_id}</td><td>{
+                              r.input?.input_match === false
+                                ? `${r.input.requested_queue_depth}\u2192${r.input.app_queue_depth}`
+                                : (r.input?.app_queue_depth ?? (
+                                  r.input?.requested_queue_depth !== null && r.input?.requested_queue_depth !== undefined
+                                    ? `${r.input.requested_queue_depth} (req)`
+                                    : (r.input?.queue_depth ?? "\u2014")
+                                ))
+                            }</td>
+                            <td>{r.decision.target_speed_pct ?? "\u2014"}</td><td>{formatWriteStatus(r)}</td>
+                            <td>{r.status}{r.reason ? ` (${r.reason})` : ""}</td>
+                            <td className="run-actions">
+                              <button onClick={() => selectRun(r)}>Explain</button>
+                              <button className={cmpA === r.run_id ? "on" : ""} onClick={() => pickCompareA(r.run_id)}>A</button>
+                              <button className={cmpB === r.run_id ? "on" : ""} onClick={() => pickCompareB(r.run_id)}>B</button>
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  )}
+                </div>
               </div>
-            )}
-            <div className="row">
-              <button disabled={!dirty || busy} onClick={() => save()}>Save</button>
-              <button disabled={busy} onClick={reloadFromDisk}>Reload from disk</button>
-              <button className="primary" disabled={busy} onClick={buildDeploy}>Build &amp; Deploy</button>
-            </div>
-            <div className="row">
-              <label>Queue depth (0-20) <input className="num" value={queueText} inputMode="numeric" onChange={(e) => setQueueText(e.target.value)} /></label>
-              <button className="primary" disabled={busy} onClick={publishAndRun}>Publish Input &amp; Run</button>
-            </div>
-            <details className="evidence" open={!!evidence}>
-              <summary>Command &amp; build evidence</summary>
-              {!evidence && <p>Build or run to see the exact commands.</p>}
-              {evidence && <EvidenceView evidence={evidence} />}
-            </details>
-          </section>
 
-          <section className="panel board">
-            <h2>Conv1 <small className={`tone-${status.tone}`}>{status.text}</small></h2>
-            <DrawingCanvas drawing={drawing} observation={observation} selected={selected} onSelect={() => setSelected(true)} />
-            {selected && <Inspector observation={observation} where={where} project={project} runs={tRuns} />}
-          </section>
-
-          <section className="panel explain">
-            <h2>Explanation <small>no API key needed</small></h2>
-            {explanation ? <Explanation data={explanation} /> : <p>Loading</p>}
-          </section>
-
-          <TutorPanel projectId={projectId} target={target} runId={selectedRun} consent={project.tutor_consent}
-            onConsentChange={(enabled) => setProject((p) => ({ ...p, tutor_consent: enabled }))} />
-
-          <section className="panel history">
-            <h2>Runs on {target}</h2>
-            {tRuns.length === 0 ? <p>No runs on {target} yet.</p> : (
-              <table>
-                <thead><tr><th>Run</th><th>Build</th><th>In</th><th>Out</th><th>Write</th><th>Result</th><th /></tr></thead>
-                <tbody>
-                  {tRuns.map((r) => (
-                    <tr key={r.run_id} className={selectedRun === r.run_id ? "sel" : ""}>
-                      <td>{r.run_id}</td><td>{r.build_id}</td><td>{
-                        r.input?.input_match === false
-                          ? `${r.input.requested_queue_depth}\u2192${r.input.app_queue_depth}`
-                          : (r.input?.app_queue_depth ?? (
-                            r.input?.requested_queue_depth !== null && r.input?.requested_queue_depth !== undefined
-                              ? `${r.input.requested_queue_depth} (req)`
-                              : (r.input?.queue_depth ?? "\u2014")
-                          ))
-                      }</td>
-                      <td>{r.decision.target_speed_pct ?? "\u2014"}</td><td>{String(r.write_ok)}</td>
-                      <td>{r.status}{r.reason ? ` (${r.reason})` : ""}</td>
-                      <td>
-                        <button onClick={() => selectRun(r)}>Explain</button>
-                        <button className={cmpA === r.run_id ? "on" : ""} onClick={() => pickCompareA(r.run_id)}>A</button>
-                        <button className={cmpB === r.run_id ? "on" : ""} onClick={() => pickCompareB(r.run_id)}>B</button>
-                      </td>
-                    </tr>
+              <div className="console-detail">
+                <div className="tabbar" role="tablist" aria-label="Run details">
+                  {[
+                    ["analysis", "Analysis"],
+                    ["compare", "Compare"],
+                    ["evidence", "Evidence"],
+                  ].map(([id, label]) => (
+                    <button key={id} type="button" role="tab" aria-selected={activeTab === id}
+                      className={activeTab === id ? "on" : ""} onClick={() => setActiveTab(id)}>
+                      {label}
+                    </button>
                   ))}
-                </tbody>
-              </table>
-            )}
-            <button disabled={!cmpA || !cmpB} onClick={compare}>Compare A and B</button>
-            {comparison && <Comparison data={comparison} />}
-          </section>
-        </main>
+                  <small className="tab-context">{tabContext}</small>
+                </div>
+                <div className="tab-body" role="tabpanel">
+                  {activeTab === "analysis" && (
+                    <div className="explain">
+                      <p className="tab-sub">
+                        {explanation?.run_id ? <>Run <strong>{explanation.run_id}</strong> &middot; </> : null}
+                        <small>no API key needed</small>
+                      </p>
+                      {explanation ? <Explanation data={explanation} observation={observation} /> : <p>Loading</p>}
+                    </div>
+                  )}
+                  {activeTab === "compare" && (
+                    comparison
+                      ? <Comparison data={comparison} />
+                      : <p className="muted-note">Mark runs A and B in Runs, then click Compare A and B.</p>
+                  )}
+                  {activeTab === "evidence" && (
+                    evidence
+                      ? <EvidenceView evidence={evidence} />
+                      : <p className="muted-note">Build or run to see exact commands, exit codes, and SHA-256 hashes.</p>
+                  )}
+                </div>
+              </div>
+            </section>
+          </main>
+
+          <aside id="assistant-drawer" className="assistant-drawer" hidden={!assistantOpen}>
+            <TutorPanel projectId={projectId} target={target} runId={selectedRun} consent={project.tutor_consent}
+              onConsentChange={(pid, enabled) => setProject((p) => (p && p.project_id === pid ? { ...p, tutor_consent: enabled } : p))}
+              onClose={() => setAssistantOpen(false)} />
+          </aside>
+        </div>
       )}
     </div>
   );
@@ -459,34 +718,40 @@ function Inspector({ observation, where, project, runs }) {
   );
 }
 
-function Explanation({ data }) {
+function Explanation({ data, observation }) {
   const exitText = data.exit_code !== null && data.exit_code !== undefined ? ` · exit ${data.exit_code}` : "";
   const reasonText = data.reason ? ` · ${data.reason}${data.error_stage ? ` (${data.error_stage})` : ""}` : "";
   return (
     <div>
       <p><strong>{data.headline}</strong>{data.mode === "RUN_EVIDENCE" ? <small>{exitText}{reasonText}</small> : null}</p>
       <ol className="steps">
-        {data.steps.map((s) => (
-          <li key={s.key}>
-            <h4>{s.title}</h4>
-            <p>{s.text}</p>
-            {s.function && (
-              <>
-                {s.source_changed_since_run && <p className="warn-text">Your editor has changed since this run; the code below is what actually ran.</p>}
-                <pre className="code">{s.function.text}</pre>
-                <small>build {data.build_id} &middot; lines {s.function.start_line}-{s.function.end_line} &middot; binary {s.binary_sha256?.slice(0, 12)}</small>
-              </>
-            )}
-            {s.verdict && (
-              <p>
-                Verdict: <strong>{s.verdict}</strong>
-                {s.exit_code !== null && s.exit_code !== undefined ? ` (exit ${s.exit_code})` : ""}
-                {s.current_value_note ? ` - ${s.current_value_note}` : ""}
-              </p>
-            )}
-            {s.inputs?.length > 0 && <p>Try inputs: {s.inputs.join(", ")}</p>}
-          </li>
-        ))}
+        {data.steps.map((s) => {
+          const stepText = data.mode === "OBSERVED_ONLY" && s.key === "read" && observation
+            ? observedNowText(observation)
+            : s.text;
+          const liveNote = currentValueNoteForStep(s, observation);
+          return (
+            <li key={s.key}>
+              <h4>{s.title}</h4>
+              <p>{stepText}</p>
+              {s.function && (
+                <>
+                  {s.source_changed_since_run && <p className="warn-text">Your editor has changed since this run; the code below is what actually ran.</p>}
+                  <pre className="code">{s.function.text}</pre>
+                  <small>build {data.build_id} &middot; lines {s.function.start_line}-{s.function.end_line} &middot; binary {s.binary_sha256?.slice(0, 12)}</small>
+                </>
+              )}
+              {s.verdict && (
+                <p>
+                  Verdict: <strong>{s.verdict}</strong>
+                  {s.exit_code !== null && s.exit_code !== undefined ? ` (exit ${s.exit_code})` : ""}
+                  {liveNote ? ` - ${liveNote}` : ""}
+                </p>
+              )}
+              {s.inputs?.length > 0 && <p>Try inputs: {s.inputs.join(", ")}</p>}
+            </li>
+          );
+        })}
       </ol>
     </div>
   );
@@ -495,16 +760,17 @@ function Explanation({ data }) {
 function EvidenceView({ evidence }) {
   const r = evidence.record;
   return (
-    <div>
+    <div className="evidence">
       <p>
         {evidence.kind === "build" ? `build ${r.build_id}` : `run ${r.run_id} (build ${r.build_id})`} on {r.target}
         {" \u00b7 "}{r.status}
+        {evidence.kind === "build" && r.failed_stage ? ` \u00b7 stage ${r.failed_stage}` : ""}
         {evidence.kind === "run" && r.exit_code !== null && r.exit_code !== undefined ? ` \u00b7 exit ${r.exit_code}` : ""}
         {evidence.kind === "run" && r.reason ? ` \u00b7 ${r.reason}${r.error_stage ? ` (${r.error_stage})` : ""}` : ""}
       </p>
       <p><small>source sha256 {r.source_sha256}<br />binary sha256 {r.binary_sha256 ?? "\u2014"}
         {r.remote_path ? <><br />guest path {r.remote_path}</> : null}</small></p>
-      {r.commands.map((c, i) => (
+      {(r.commands ?? []).map((c, i) => (
         <div key={i} className="cmd">
           <code>{c.argv.join(" ")}</code>
           <small> exit {c.exit_code}</small>
@@ -520,24 +786,30 @@ function Comparison({ data }) {
   const fmtFail = (side) => (side.reason ? `${side.reason}${side.error_stage ? ` (${side.error_stage})` : ""}` : "\u2014");
   const fmtRaw = (v) => (v !== null && v !== undefined && v !== "" ? v : "\u2014");
   const fmtObs = (side) => `Target: ${fmtRaw(side.observed)}, Queue: ${fmtRaw(side.observed_queue_depth)}`;
+  const shortSha = (sha) => (sha ? sha.slice(0, 12) : "\u2014");
   const rows = [
-    ["Run", data.a.run_id, data.b.run_id],
-    ["Build", data.a.build_id, data.b.build_id],
-    ["Status", data.a.status, data.b.status],
-    ["Exit code", data.a.exit_code, data.b.exit_code],
-    ["Failure", fmtFail(data.a), fmtFail(data.b)],
     ["Input", formatCompareInput(data.a), formatCompareInput(data.b)],
     ["Decision %", data.a.decision, data.b.decision],
-    ["write_ok", String(data.a.write_ok), String(data.b.write_ok)],
-    ["QPP re-read", fmtObs(data.a), fmtObs(data.b)],
+    ["Write", formatWriteStatus(data.a), formatWriteStatus(data.b)],
+    ["Exit code", data.a.exit_code, data.b.exit_code],
+    [data.target === "MOCK_QNX" ? "Mock file re-read" : "QPP re-read", fmtObs(data.a), fmtObs(data.b)],
     ["Attribution", data.a.attribution_note ?? String(data.a.attributed), data.b.attribution_note ?? String(data.b.attributed)],
-    ["Binary", data.a.binary_sha256?.slice(0, 12), data.b.binary_sha256?.slice(0, 12)],
+    ["Status", data.a.status, data.b.status],
+    ["Failure", fmtFail(data.a), fmtFail(data.b)],
+    ["Source SHA", <span title={data.a.source_sha256 ?? ""}>{shortSha(data.a.source_sha256)}</span>, <span title={data.b.source_sha256 ?? ""}>{shortSha(data.b.source_sha256)}</span>],
+    ["Binary SHA", <span title={data.a.binary_sha256 ?? ""}>{shortSha(data.a.binary_sha256)}</span>, <span title={data.b.binary_sha256 ?? ""}>{shortSha(data.b.binary_sha256)}</span>],
   ];
   return (
     <div>
       {data.note && <p className="warn-text">{data.note}</p>}
       <table>
-        <thead><tr><th /><th>A</th><th>B</th></tr></thead>
+        <thead>
+          <tr>
+            <th />
+            <th>A: {data.a.run_id} ({data.a.build_id})</th>
+            <th>B: {data.b.run_id} ({data.b.build_id})</th>
+          </tr>
+        </thead>
         <tbody>{rows.map(([k, a, b]) => <tr key={k}><td>{k}</td><td>{a ?? "\u2014"}</td><td>{b ?? "\u2014"}</td></tr>)}</tbody>
       </table>
       <pre className="diff">

@@ -41,7 +41,7 @@ static int safe_id(const char *s)
 static int fail(int code, const char *stage, const char *reason, int has_input, unsigned queue_depth,
                 int has_target, unsigned target)
 {
-    printf("{\"ok\":false,\"run_id\":\"%s\",\"build_id\":\"%s\",\"error_stage\":\"%s\","
+    printf("\n{\"ok\":false,\"run_id\":\"%s\",\"build_id\":\"%s\",\"error_stage\":\"%s\","
            "\"reason\":\"%s\"", run_id, build_id, stage, reason);
     if (has_input) printf(",\"input_queue_depth\":%u", queue_depth);
     if (has_target) printf(",\"decision_target_speed_pct\":%u", target);
@@ -123,7 +123,7 @@ int main(int argc, char **argv)
 
     char observed[64];
     if (read_text(out_path, observed, sizeof observed) != 0) observed[0] = '\0';
-    printf("{\"ok\":true,\"run_id\":\"%s\",\"build_id\":\"%s\",\"input_queue_depth\":%u,"
+    printf("\n{\"ok\":true,\"run_id\":\"%s\",\"build_id\":\"%s\",\"input_queue_depth\":%u,"
            "\"decision_target_speed_pct\":%u,\"write_ok\":true,\"observed_target_speed_pct\":\"%s\"}\n",
            run_id, build_id, queue_depth, target, observed);
     return 0;

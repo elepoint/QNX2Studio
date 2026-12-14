@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
-import { canSendTutorQuestion } from "./studioUtils.js";
+import { canSendTutorQuestion, makeGate } from "./studioUtils.js";
 
 const PROVIDERS = { gemini: "Gemini", openai: "OpenAI", anthropic: "Anthropic" };
 
@@ -18,7 +18,7 @@ async function call(path, options = {}, signal) {
  * Read-only tutor. One thread per (project, target). When either changes, the scope token
  * changes and any reply still in flight is dropped instead of being shown under the new selection.
  */
-export default function TutorPanel({ projectId, target, runId, consent, onConsentChange }) {
+export default function TutorPanel({ projectId, target, runId, consent, onConsentChange, onClose }) {
   const [keys, setKeys] = useState({});
   const [provider, setProvider] = useState("openai");
   const [messages, setMessages] = useState([]);
@@ -28,14 +28,18 @@ export default function TutorPanel({ projectId, target, runId, consent, onConsen
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState(null);
   const scope = useRef(0);
+  const contextGate = useRef(makeGate());
+  const consentGate = useRef(makeGate());
   const abort = useRef(null);
 
   const load = useCallback(async () => {
     scope.current += 1;
+    contextGate.current.next();
+    consentGate.current.next();
     const token = scope.current;
     abort.current?.abort();
     abort.current = new AbortController();
-    setMessages([]); setError(null); setBusy(false);
+    setMessages([]); setQuestion(""); setPreview(null); setError(null); setBusy(false);
     try {
       const [thread, status] = await Promise.all([
         call(`/projects/${projectId}/tutor/thread?target=${target}`, {}, abort.current.signal),
@@ -50,8 +54,13 @@ export default function TutorPanel({ projectId, target, runId, consent, onConsen
   useEffect(() => {
     let cancelled = false;
     const token = scope.current;
+    const ctxToken = contextGate.current.next();
+    setPreview(null);
     call(`/projects/${projectId}/tutor/context?target=${target}${runId ? `&run_id=${runId}` : ""}`)
-      .then((p) => { if (!cancelled && token === scope.current) setPreview(p); }).catch(() => {});
+      .then((p) => {
+        if (!cancelled && token === scope.current && contextGate.current.isCurrent(ctxToken)) setPreview(p);
+      })
+      .catch(() => {});
     return () => { cancelled = true; };
   }, [projectId, target, runId]);
 
@@ -85,13 +94,27 @@ export default function TutorPanel({ projectId, target, runId, consent, onConsen
   }
 
   async function toggleConsent(enabled) {
-    try { await call(`/projects/${projectId}/tutor/consent`, { method: "PUT", body: { enabled } }); onConsentChange(enabled); }
-    catch (e) { setError(e.body?.reason ?? e.message); }
+    const targetPid = projectId;
+    const token = scope.current;
+    const cToken = consentGate.current.next();
+    try {
+      await call(`/projects/${targetPid}/tutor/consent`, { method: "PUT", body: { enabled } });
+      if (token === scope.current && consentGate.current.isCurrent(cToken)) {
+        onConsentChange(targetPid, enabled);
+      }
+    } catch (e) {
+      if (token === scope.current && consentGate.current.isCurrent(cToken)) {
+        setError(e.body?.reason ?? e.message);
+      }
+    }
   }
 
   return (
     <section className="panel tutor">
-      <h2>AI tutor <small>optional &middot; read only</small></h2>
+      <div className="tutor-head">
+        <h2>AI tutor <small>optional &middot; read only</small></h2>
+        {onClose && <button type="button" aria-label="Close Assistant" onClick={onClose}>Close</button>}
+      </div>
       <p className="note">Read-only tutor: it explains verified evidence and cannot edit files, build, or control QNX.</p>
       <div className="row">
         <label>Provider{" "}
@@ -130,12 +153,14 @@ export default function TutorPanel({ projectId, target, runId, consent, onConsen
         ))}
       </ul>
       {error && <p className="warn-text" role="alert">{error}</p>}
-      <div className="row">
-        <input className="grow" value={question} maxLength={2000} placeholder={runId ? `Ask about ${runId}` : "Ask about the observed values"}
-          onChange={(e) => setQuestion(e.target.value)} onKeyDown={(e) => e.key === "Enter" && canAsk && send()} />
-        <button disabled={!canAsk} onClick={send}>Ask</button>
+      <div className="tutor-composer">
+        <div className="row">
+          <input className="grow" value={question} maxLength={2000} placeholder={runId ? `Ask about ${runId}` : "Ask about the observed values"}
+            onChange={(e) => setQuestion(e.target.value)} onKeyDown={(e) => e.key === "Enter" && canAsk && send()} />
+          <button disabled={!canAsk} onClick={send}>Ask</button>
+        </div>
+        {!consent && <p className="note">Turn on the permission above to enable questions. The lab works fully without this panel.</p>}
       </div>
-      {!consent && <p className="note">Turn on the permission above to enable questions. The lab works fully without this panel.</p>}
     </section>
   );
 }

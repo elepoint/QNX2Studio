@@ -61,14 +61,37 @@ def run_facts(run: dict) -> dict:
     else:
         input_match = None
 
-    if run.get("status") == "ok" and run.get("value_attributed_to_run"):
+    raw_write_ok = run.get("write_ok")
+    write_ok = None if (run.get("reason") == "APP_OUTPUT_INVALID" or raw_write_ok is None) else bool(raw_write_ok)
+
+    observed = run.get("observed") or {}
+    q_obs = observed.get("queue_depth") or {}
+    s_obs = observed.get("target_speed_pct") or {}
+    decision = (run.get("decision") or {}).get("target_speed_pct")
+
+    input_contradiction = (input_match is False) or (
+        app_read is not None and bool(q_obs) and not (q_obs.get("state") == "VALID" and q_obs.get("value") == app_read)
+    )
+    output_contradiction = decision is not None and bool(s_obs) and not (
+        s_obs.get("state") == "VALID" and s_obs.get("value") == decision
+    )
+    attributed = bool(
+        run.get("status") == "ok"
+        and write_ok is True
+        and run.get("value_attributed_to_run")
+        and not input_contradiction
+        and not output_contradiction
+    )
+
+    if attributed:
         verdict = "CONFIRMED"
-    elif not run.get("write_ok"):
+    elif write_ok is None:
+        verdict = "WRITE_UNCONFIRMED"
+    elif write_ok is False:
         verdict = "NOT_WRITTEN"
     else:
         verdict = "WRITTEN_BUT_NOT_CONFIRMED"
 
-    observed = run.get("observed") or {}
     return {
         "status": run.get("status"),
         "exit_code": run.get("exit_code"),
@@ -78,13 +101,23 @@ def run_facts(run: dict) -> dict:
         "requested_queue_depth": requested,
         "app_queue_depth": app_read,
         "input_match": input_match,
-        "decision_target_speed_pct": (run.get("decision") or {}).get("target_speed_pct"),
-        "write_ok": bool(run.get("write_ok")),
-        "value_attributed_to_run": bool(run.get("value_attributed_to_run")),
+        "decision_target_speed_pct": decision,
+        "write_ok": write_ok,
+        "value_attributed_to_run": attributed,
         "verdict": verdict,
-        "observed_queue_depth": observed.get("queue_depth") or {},
-        "observed_target_speed_pct": observed.get("target_speed_pct") or {},
+        "observed_queue_depth": q_obs,
+        "observed_target_speed_pct": s_obs,
     }
+
+
+def _signal_source(target: str) -> str:
+    return "Mock file" if target == observe.MOCK else "QPP"
+
+
+def _signal_path(target: str, key: str) -> str:
+    if target == observe.MOCK:
+        return "mock_io/queue_depth.txt" if key == "queue_depth" else "mock_io/target_speed_pct.txt"
+    return observe.QUEUE_PATH if key == "queue_depth" else observe.SPEED_PATH
 
 
 def explain(project_id: str, target: str, run_id: str | None = None) -> dict:
@@ -109,7 +142,8 @@ def explain(project_id: str, target: str, run_id: str | None = None) -> dict:
                  "text": _observed_text(sig, current["connection"]),
                  "queue_depth": sig["queue_depth"], "target_speed_pct": sig["target_speed_pct"]},
                 {"key": "ran", "title": "What ran", "text": "No run record is linked to these values, so the program that wrote them is unconfirmed."},
-                {"key": "wrote", "title": "What was written", "text": "The value was observed in QPP only; this workbench cannot say which run wrote it."},
+                {"key": "wrote", "title": "What was written",
+                 "text": f"The value was observed in {'mock_io files' if target == observe.MOCK else 'QPP'} only; this workbench cannot say which run wrote it."},
                 {"key": "next", "title": "Next experiment", "text": "Build, then publish an input and run once to create evidence you can read here."},
             ],
         }
@@ -121,20 +155,26 @@ def explain(project_id: str, target: str, run_id: str | None = None) -> dict:
     decision = facts["decision_target_speed_pct"]
     verdict = facts["verdict"]
     now_speed = sig["target_speed_pct"]
+    src_name = _signal_source(target)
     live_note = None
     if current["connection"] == "CONNECTED" and now_speed["state"] == "VALID":
         if verdict == "NOT_WRITTEN":
             live_note = (
-                f"QPP currently shows {now_speed['raw']}; this run wrote nothing, "
+                f"{src_name} currently shows {now_speed['raw']}; this run wrote nothing, "
                 "so that value was not written by this run."
             )
-        elif facts["write_ok"] and decision is not None and now_speed["value"] != decision:
-            live_note = f"QPP currently shows {now_speed['raw']}, which differs from this run's result; it changed after this run."
+        elif verdict == "WRITE_UNCONFIRMED":
+            live_note = (
+                f"{src_name} currently shows {now_speed['raw']}; this workbench could not confirm "
+                "whether this run wrote that value."
+            )
+        elif facts["write_ok"] is True and decision is not None and now_speed["value"] != decision:
+            live_note = f"{src_name} currently shows {now_speed['raw']}, which differs from this run's result; it changed after this run."
     literals = literals_in(func["text"]) if func else {"all": [], "queue_range": []}
     suggestions = _suggestions(run, literals)
     published_by = (
         "publish failed before app start" if facts["reason"] == "INPUT_PUBLISH_FAILED"
-        else ("lab_input tool" if facts["input_published"] else "not published by this run")
+        else (("mock_io/queue_depth.txt" if target == observe.MOCK else "lab_input tool") if facts["input_published"] else "not published by this run")
     )
     return {
         "project_id": project_id, "target": target, "run_id": run["run_id"], "build_id": run["build_id"],
@@ -143,7 +183,7 @@ def explain(project_id: str, target: str, run_id: str | None = None) -> dict:
         "mode": "RUN_EVIDENCE", "headline": f"Run {run['run_id']} on {target}: {run['status']}",
         "steps": [
             {"key": "read", "title": "What was read",
-             "text": _read_text(q_obs, facts), "queue_depth": q_obs, "path": observe.QUEUE_PATH,
+             "text": _read_text(q_obs, facts, target), "queue_depth": q_obs, "path": observe.QUEUE_PATH,
              "published_by": published_by,
              "input_published": facts["input_published"],
              "requested_queue_depth": facts["requested_queue_depth"],
@@ -155,7 +195,7 @@ def explain(project_id: str, target: str, run_id: str | None = None) -> dict:
              "function": func,
              "source_changed_since_run": editor_sha != run["source_sha256"]},
             {"key": "wrote", "title": "What was written",
-             "text": _wrote_text(s_obs, facts), "decision_target_speed_pct": decision,
+             "text": _wrote_text(s_obs, facts, target), "decision_target_speed_pct": decision,
              "write_ok": facts["write_ok"], "observed_target_speed_pct": s_obs, "verdict": verdict,
              "exit_code": facts["exit_code"], "error_stage": facts["error_stage"], "reason": facts["reason"],
              "current_value_note": live_note, "path": observe.SPEED_PATH},
@@ -174,55 +214,69 @@ def _observed_text(sig: dict, connection: str) -> str:
     return f"QueueDepth {q['raw'] or '-'} and TargetSpeedPct {s['raw'] or '-'} observed now; no run evidence yet."
 
 
-def _read_text(q: dict, facts: dict) -> str:
+def _read_text(q: dict, facts: dict, target: str = observe.LIVE) -> str:
     reason, stage = facts["reason"], facts["error_stage"]
     req_q, app_q, match = facts["requested_queue_depth"], facts["app_queue_depth"], facts["input_match"]
+    src_name = _signal_source(target)
+    q_path = _signal_path(target, "queue_depth")
     reread = str(q["value"]) if q.get("state") == "VALID" else f"{q.get('state', 'unknown')} ({q.get('raw')!r})"
 
     if reason == "INPUT_PUBLISH_FAILED" or stage == "publish_input":
         req_txt = f"Requested QueueDepth {req_q}, but " if req_q is not None else ""
         return (f"{req_txt}publishing input failed before the app started (input_published={facts['input_published']}); "
-                f"the app did not read an input. QPP re-read after failure: {reread}.")
+                f"the app did not read an input. {src_name} re-read after failure: {reread}.")
     if reason in ("APP_START_FAILED", "APP_OUTPUT_INVALID"):
         req_txt = f"Requested QueueDepth {req_q} (input_published={facts['input_published']}), but " if req_q is not None else ""
         return (f"{req_txt}the app did not return a valid execution record ({reason}), "
-                f"so what the app read could not be confirmed. QPP re-read: {reread}.")
+                f"so what the app read could not be confirmed. {src_name} re-read: {reread}.")
     if reason in ("INPUT_READ_FAILED", "INVALID_INPUT"):
-        return f"The app could not read a valid QueueDepth ({reason} at {stage}; QPP re-read: {reread})."
+        return f"The app could not read a valid QueueDepth ({reason} at {stage}; {src_name} re-read: {reread})."
     if reason == "INPUT_UNPUBLISHED" or (not facts["input_published"] and app_q is None and q.get("state") == "UNPUBLISHED"):
         return "QueueDepth was never published, so the app had nothing valid to read."
     if match is False:
         return (f"Requested QueueDepth {req_q}, but the app reported reading QueueDepth {app_q}; "
-                f"QPP re-read after the run: {reread}.")
+                f"{src_name} re-read after the run: {reread}.")
     if app_q is not None:
         pub_note = "published by this run" if facts["input_published"] else "not published by this run"
-        return f"QueueDepth {app_q} was read by the app from {observe.QUEUE_PATH} ({pub_note}; QPP re-read: {reread})."
+        return f"QueueDepth {app_q} was read by the app from {q_path} ({pub_note}; {src_name} re-read: {reread})."
     req_part = f"Requested QueueDepth {req_q} (input_published={facts['input_published']}); " if req_q is not None else ""
-    return f"{req_part}the app's actual input was not recorded in this run record; QPP re-read: {reread}."
+    return f"{req_part}the app's actual input was not recorded in this run record; {src_name} re-read: {reread}."
 
 
-def _wrote_text(s: dict, facts: dict) -> str:
+def _wrote_text(s: dict, facts: dict, target: str = observe.LIVE) -> str:
     decision = facts["decision_target_speed_pct"]
     exit_code = facts["exit_code"]
     reason = facts["reason"] or "unknown reason"
     stage = facts["error_stage"] or "unknown stage"
+    src_name = _signal_source(target)
+    s_path = _signal_path(target, "target_speed_pct")
     exit_txt = f", exit {exit_code}" if exit_code is not None else ""
-    reread = f"QPP re-read after the run: {s.get('raw')!r} ({s.get('state', 'unknown')})."
+    reread = f"{src_name} re-read after the run: {s.get('raw')!r} ({s.get('state', 'unknown')})."
+    if facts["verdict"] == "WRITE_UNCONFIRMED":
+        return (f"Could not confirm whether this run wrote to {s_path} "
+                f"({reason} at {stage}{exit_txt}): the app output could not be verified. "
+                f"{reread} Verdict: WRITE_UNCONFIRMED.")
     if facts["verdict"] == "NOT_WRITTEN":
         calc = f"The rule returned {decision}, but " if decision is not None else ""
         if reason == "OUTPUT_OUT_OF_RANGE":
             return (f"{calc}nothing was written: the app's own 0..100% range check skipped writing "
                     f"({reason} at {stage}{exit_txt}). {reread} "
-                    "Any value in QPP is from an earlier or external source, not this run.")
+                    f"Any value in {src_name} is from an earlier or external source, not this run.")
         if reason == "WRITE_FAILED":
-            return (f"{calc}nothing was written: writing to {observe.SPEED_PATH} failed "
+            return (f"{calc}nothing was written: writing to {s_path} failed "
                     f"({reason} at {stage}{exit_txt}). {reread} "
-                    "Any value in QPP is from an earlier or external source, not this run.")
+                    f"Any value in {src_name} is from an earlier or external source, not this run.")
+        if reason == "INPUT_PUBLISH_FAILED":
+            return (f"The app did not run because publishing input failed ({reason} at {stage}{exit_txt}). "
+                    f"{reread} Any value in {src_name} is from an earlier or external source, not this run.")
+        if reason == "APP_START_FAILED":
+            return (f"The app did not run because starting the app failed ({reason} at {stage}{exit_txt}). "
+                    f"{reread} Any value in {src_name} is from an earlier or external source, not this run.")
         return (f"{calc}nothing was written ({reason} at {stage}{exit_txt}). {reread} "
-                "Any value in QPP is from an earlier or external source, not this run.")
-    if facts["verdict"] == "WRITTEN_BUT_NOT_CONFIRMED" and reason == "INPUT_MISMATCH":
-        return (f"The rule returned {decision}; write_ok=True ({reread}), but this run failed "
-                f"({reason}{exit_txt}) because requested input ({facts['requested_queue_depth']}) "
+                f"Any value in {src_name} is from an earlier or external source, not this run.")
+    if facts["verdict"] == "WRITTEN_BUT_NOT_CONFIRMED" and (reason == "INPUT_MISMATCH" or facts["input_match"] is False):
+        return (f"The rule returned {decision}; write_ok=True ({reread}), but input consistency failed "
+                f"({reason or 'INPUT_MISMATCH'}{exit_txt}) because requested input ({facts['requested_queue_depth']}) "
                 f"differed from app input ({facts['app_queue_depth']}). Verdict: {facts['verdict']}.")
     return f"The rule returned {decision}; write_ok={facts['write_ok']}{exit_txt}; {reread} Verdict: {facts['verdict']}."
 
@@ -247,12 +301,16 @@ def _attribution_note(facts: dict) -> str:
         return "Attributed to run"
     reason = facts["reason"]
     exit_txt = f", exit {facts['exit_code']}" if facts["exit_code"] is not None else ""
+    if facts["verdict"] == "WRITE_UNCONFIRMED":
+        return f"Not attributed (write unconfirmed: {reason or 'APP_OUTPUT_INVALID'}{exit_txt})"
     if reason == "OUTPUT_OUT_OF_RANGE":
         return f"Not attributed (write skipped: OUTPUT_OUT_OF_RANGE{exit_txt})"
     if reason == "WRITE_FAILED":
         return f"Not attributed (WRITE_FAILED{exit_txt})"
-    if reason == "INPUT_MISMATCH":
+    if reason == "INPUT_MISMATCH" or facts["input_match"] is False:
         return f"Not attributed (INPUT_MISMATCH: req {facts['requested_queue_depth']}, app {facts['app_queue_depth']})"
+    if reason in ("INPUT_PUBLISH_FAILED", "APP_START_FAILED"):
+        return f"Not attributed (app did not run: {reason}{exit_txt})"
     if reason:
         return f"Not attributed ({reason}{exit_txt})"
     return "Not attributed"

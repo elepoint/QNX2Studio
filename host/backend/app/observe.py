@@ -132,8 +132,10 @@ def observe_conv1(project_id: str, target: str) -> dict:
         signals = {k: reading[k] for k in keys}
         last = None
         active = projects.get_session_run(project_id, target)
+        post_run = (active["project_id"], active["run_id"]) if active else None
+        concurrent_change = post_run is not None and post_run != expected_run
         q_sig, s_sig = signals["queue_depth"], signals["target_speed_pct"]
-        if active and not active["invalidated"] and expected_run == (active["project_id"], active["run_id"]):
+        if active and not active["invalidated"] and not concurrent_change:
             if (q_sig["state"] != "VALID" or s_sig["state"] != "VALID"
                     or q_sig["value"] != active["queue_depth"]
                     or s_sig["value"] != active["target_speed_pct"]):
@@ -143,6 +145,8 @@ def observe_conv1(project_id: str, target: str) -> dict:
         if expected_run is not None:
             projects.invalidate_session_run(project_id, target, "RECONNECTED_UNVERIFIED", expected_run)
         active = projects.get_session_run(project_id, target)
+        post_run = (active["project_id"], active["run_id"]) if active else None
+        concurrent_change = post_run is not None and post_run != expected_run
         last = _last_good.get(memo_key)
         # Disconnected: the live value is cleared, the last good observation stays labelled as past.
         signals = {k: dict(reading[k], state="STALE" if last else "ERROR",
@@ -159,12 +163,14 @@ def observe_conv1(project_id: str, target: str) -> dict:
           and active["invalidated"] and active["invalidate_reason"] == "RECONNECTED_UNVERIFIED"):
         # The link came back and no newer run exists: a leftover value is not a new result.
         attribution = {"status": "RECONNECTED_UNVERIFIED", "run_id": None}
-    elif (active and not active["invalidated"] and active["project_id"] == project_id and latest
+    elif (not concurrent_change and active and not active["invalidated"] and active["project_id"] == project_id and latest
           and active["run_id"] == latest["run_id"] and latest.get("status") == "ok"
           and latest.get("value_attributed_to_run") and active["queue_depth"] is not None
           and q_sig["state"] == "VALID" and q_sig["value"] == active["queue_depth"]
           and speed["value"] == active["target_speed_pct"]):
         attribution = {"status": "RUN_CONFIRMED", "run_id": latest["run_id"], "build_id": latest["build_id"]}
+        if isinstance(latest.get("input_published"), bool):
+            attribution["input_published"] = latest["input_published"]
     else:
         attribution = {"status": "OBSERVED_ONLY", "run_id": None}  # "Observed value - run unconfirmed"
     return {

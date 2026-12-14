@@ -1,5 +1,7 @@
-# Local runtime data and secrets (never commit)
+# Local runtime data, internal references, and secrets (never commit)
 .runtime/
+.ref/
+_SUBMISSION_RULES.md
 .env
 .env.*
 !.env.example

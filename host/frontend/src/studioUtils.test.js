@@ -1,19 +1,11 @@
 import fs from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
+import * as utils from "./studioUtils.js";
 import {
-  accessBadge,
-  canSendTutorQuestion,
-  describeObservation,
-  describeSignalSource,
-  diffKinds,
-  formatCompareInput,
-  formatValue,
-  locateFunction,
-  makeGate,
-  parseQueue,
-  runsForTarget,
-  saveStateLabel,
+  TARGETS, accessBadge, canSendTutorQuestion, describeObservation, describeSignalSource,
+  diffKinds, formatCompareInput, formatValue, locateFunction, makeGate, parseQueue,
+  runsForTarget, saveStateLabel,
 } from "./studioUtils.js";
 
 const sig = (state, value = null) => ({ state, value, raw: value === null ? "" : String(value) });
@@ -132,5 +124,89 @@ describe("phase 2 helpers and UI guards", () => {
     const css = fs.readFileSync(path.resolve(__dirname, "styles.css"), "utf8");
     expect(css).toMatch(/\.chip\s*\{\s*background:\s*#1b3646/);
     expect(css).toMatch(/\.tutor\s+\.chip\s*\{[^}]*background:\s*transparent;[^}]*border:\s*1px solid #1b3646;[^}]*color:\s*var\(--ink\);/);
+  });
+});
+
+describe("candidate A stabilization helpers", () => {
+  it("m-03: distinguishes unpublished, unconfirmed, and explicitly published QueueDepth when linkedRun is missing", () => {
+    const confirmedUnpub = obs({
+      run_attribution: { status: "RUN_CONFIRMED", run_id: "run-005", input_published: false },
+    });
+    expect(describeSignalSource(confirmedUnpub, "queue_depth", null)).toBe("Prior or external value");
+
+    const confirmedMissingFlag = obs({
+      run_attribution: { status: "RUN_CONFIRMED", run_id: "run-005" },
+    });
+    expect(describeSignalSource(confirmedMissingFlag, "queue_depth", null)).toBe("Source unconfirmed");
+
+    const confirmedPubZero = obs({
+      signals: { queue_depth: sig("VALID", 0), target_speed_pct: sig("VALID", 0) },
+      run_attribution: { status: "RUN_CONFIRMED", run_id: "run-005", input_published: true },
+    });
+    expect(describeSignalSource(confirmedPubZero, "queue_depth", null)).toBe("Matches run-005");
+  });
+
+  it("M-07: builds disconnected observation preserving last_observed_at and valid 0", () => {
+    expect(typeof utils.buildDisconnectedObservation).toBe("function");
+    const prev = obs({
+      observed_at: "2026-12-13T17:10:00+0900",
+      signals: { queue_depth: sig("VALID", 0), target_speed_pct: sig("VALID", 30) },
+    });
+    const next = utils.buildDisconnectedObservation(prev, "proj-a", "LIVE_QNX");
+    expect(next.connection).toBe("HOST_UNREACHABLE");
+    expect(next.observed_at).toBeNull();
+    expect(next.last_observed_at).toBe("2026-12-13T17:10:00+0900");
+    expect(next.run_attribution).toEqual({ status: "DISCONNECTED", run_id: null });
+    expect(next.signals.queue_depth.state).toBe("STALE");
+    expect(next.signals.queue_depth.value).toBeNull();
+    expect(next.signals.queue_depth.last_observed_raw).toBe("0");
+
+    const secondFail = utils.buildDisconnectedObservation(next, "proj-a", "LIVE_QNX");
+    expect(secondFail.last_observed_at).toBe("2026-12-13T17:10:00+0900");
+    expect(secondFail.signals.queue_depth.last_observed_raw).toBe("0");
+
+    const noPrev = utils.buildDisconnectedObservation(null, "proj-a", "LIVE_QNX");
+    expect(noPrev.signals.queue_depth.state).toBe("ERROR");
+  });
+
+  it("M-07 & M-02: updates/hides currentValueNoteForStep and observedNowText live", () => {
+    expect(typeof utils.currentValueNoteForStep).toBe("function");
+    expect(typeof utils.observedNowText).toBe("function");
+    expect(typeof utils.formatWriteStatus).toBe("function");
+    expect(typeof utils.buildRefreshingObservation).toBe("function");
+
+    const stepNotWritten = { verdict: "NOT_WRITTEN", write_ok: false, decision_target_speed_pct: 110 };
+    const conn100Live = obs({ target: "LIVE_QNX", signals: { queue_depth: sig("VALID", 11), target_speed_pct: sig("VALID", 100) } });
+    const conn100Mock = obs({ target: "MOCK_QNX", signals: { queue_depth: sig("VALID", 11), target_speed_pct: sig("VALID", 100) } });
+    expect(utils.currentValueNoteForStep(stepNotWritten, conn100Live)).toContain("QPP currently shows 100");
+    expect(utils.currentValueNoteForStep(stepNotWritten, conn100Mock)).toContain("Mock file currently shows 100");
+    expect(utils.currentValueNoteForStep(stepNotWritten, obs({ connection: "HOST_UNREACHABLE" }))).toBeNull();
+
+    const stepWritten = { verdict: "CONFIRMED", write_ok: true, decision_target_speed_pct: 30 };
+    expect(utils.currentValueNoteForStep(stepWritten, obs({ target: "LIVE_QNX" }))).toBeNull();
+    expect(utils.currentValueNoteForStep(stepWritten, obs({ target: "LIVE_QNX", signals: { queue_depth: sig("VALID", 9), target_speed_pct: sig("VALID", 90) } }))).toContain("QPP currently shows 90, which differs");
+    expect(utils.currentValueNoteForStep(stepWritten, obs({ target: "MOCK_QNX", signals: { queue_depth: sig("VALID", 9), target_speed_pct: sig("VALID", 90) } }))).toContain("Mock file currently shows 90, which differs");
+
+    const stepUnconfirmed = { verdict: "WRITE_UNCONFIRMED", write_ok: null, decision_target_speed_pct: null };
+    const unconfNote = utils.currentValueNoteForStep(stepUnconfirmed, conn100Live);
+    expect(unconfNote).toContain("QPP currently shows 100");
+    expect(unconfNote).toContain("could not confirm");
+    expect(unconfNote).not.toContain("wrote nothing");
+
+    const refreshing = utils.buildRefreshingObservation(obs({ observed_at: "12:00", target: "MOCK_QNX" }), "proj-a", "MOCK_QNX");
+    expect(refreshing.connection).toBe("REFRESHING");
+    expect(refreshing.signals.target_speed_pct.state).toBe("STALE");
+    expect(refreshing.signals.target_speed_pct.value).toBeNull();
+    expect(utils.describeObservation(refreshing).text).toContain("Refreshing");
+    expect(utils.observedNowText(refreshing)).toContain("Refreshing - no current values yet");
+    expect(utils.describeSignalSource(refreshing, "target_speed_pct")).toBe("\u2014");
+    expect(utils.currentValueNoteForStep(stepNotWritten, refreshing)).toBeNull();
+
+    expect(utils.observedNowText(obs({ signals: { queue_depth: sig("VALID", 0), target_speed_pct: sig("VALID", 0) } }))).toContain("QueueDepth 0");
+    expect(utils.observedNowText(obs({ connection: "HOST_UNREACHABLE" }))).toContain("Disconnected");
+
+    expect(utils.formatWriteStatus({ write_ok: true })).toBe("true");
+    expect(utils.formatWriteStatus({ write_ok: false })).toBe("false");
+    expect(utils.formatWriteStatus({ write_ok: null, reason: "APP_OUTPUT_INVALID" })).toBe("unconfirmed");
   });
 });
