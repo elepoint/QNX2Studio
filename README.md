@@ -1,27 +1,56 @@
-# QNX2Studio
+![QNX2Studio — Find out which run wrote the value. A C workbench for QNX 8.0.](assets/readme/conv1.svg)
 
-**Change one C rule, run it on QNX 8.0, and check what the program wrote.**
+<p align="center">
+  <strong><a href="https://elepoint.github.io/QNX2Studio/codelab/">Open the interactive Codelab</a></strong>
+  &nbsp; · &nbsp; <a href="#quick-start">Quick start</a>
+  &nbsp; · &nbsp; <a href="assets/readme/workbench.png">View the workbench</a>
+  &nbsp; · &nbsp; <a href="https://github.com/elepoint/QNX2Studio">Repository</a>
+</p>
 
-[**Open the interactive Codelab**](https://elepoint.github.io/QNX2Studio/codelab/) · [Local HTML](docs/codelab/index.html) · [Markdown](docs/codelab/CODELAB.md) · [Repository](https://github.com/elepoint/QNX2Studio)
+## Both runs show 100%. Which one wrote it?
 
-QNX2Studio is a workbench for your first QNX control app. Start with four items waiting at a virtual conveyor. What happens if you lower the threshold in `choose_speed_pct()` from five items to three?
+With **11 items** waiting at a virtual conveyor, the first C rule returns 110%. The [C harness](templates/conveyor_conv1/main.c) skips the write, so Conv1 still shows the 100% left by `run-001`. Cap the request in `choose_speed_pct()`, rebuild and run the same input again.
 
-```mermaid
-flowchart LR
-    accTitle: Two builds at queue depth four
-    accDescr: Build A requests 30 percent. Lowering the threshold from five to three makes build B request 70 percent for the same input.
-    Q(["Queue depth: 4"]) --> A["Build A · boost_at = 5"]
-    Q --> B["Build B · boost_at = 3"]
-    A --> S["Request 30%"]
-    B --> F["Request 70%"]
+```diff
+- return queue_depth * 10u;
++ return queue_depth >= 10u ? 100u : queue_depth * 10u;
 ```
 
-Four falls below the first threshold and clears the second. The request changes from **30% to 70%**. Compare the saved records in **Runs** to check what each build wrote. The **Conv1** drawing shows the latest signal values, which can outlive the app that wrote them.
+![At queue depth 11, run-002 skipped the write and retained 100% from run-001. After the fix, run-005 wrote 100%.](assets/readme/readback.svg)
+
+**`run-005` wrote 100%.** QNX2Studio checks the app's write report and exit code against a separate read of both signals. [Inspect the comparison JSON](assets/readme/compare.json) from this `MOCK_QNX` session with host `gcc`.
+
+## Inside the workbench
+
+The **Conv1** panel shows the current signals. In **Runs**, mark two records **A** and **B**, then click **Compare A and B**. The table keeps each run's input, decision, exit code and readback together with its build ID and binary hash.
+
+[![QNX2Studio comparing run-002 and run-005 on MOCK_QNX, with the C editor, Conv1 drawing, saved runs and comparison table visible.](assets/readme/workbench.png)](assets/readme/workbench.png)
+
+### Reproduce the five runs
+
+1. [Set up the host](#set-up-the-host) and choose one target. Start a new **Conveyor Conv1** project. Remove `#define QNX2STUDIO_STARTER_TODO 1` from `src/control.c` and use the first rule from [Experiment A](docs/codelab/CODELAB.md#additional-experiment-a-checking-whether-a-run-wrote-100).
+2. **Save** and **Build & Deploy**. Use **Publish Input & Run** for `10`, `11`, `9`, then `11`, in that order.
+3. Apply the one-line change above, save, rebuild and run `11` once more. Mark `run-002` as **A** and `run-005` as **B**, then click **Compare A and B**.
+
+<details>
+<summary>Why run 9 before trying 11 again?</summary>
+
+Input `9` writes 90%. Both attempts at `11` before the fix report `OUTPUT_OUT_OF_RANGE` and `write_ok: false`, but the second readback is now 90%. Comparing `run-002` with `run-004` isolates the effect of the previous write.
+
+| Run | Input | Decision | Write | Readback |
+|---|---:|---:|---|---:|
+| `run-001` | 10 | 100% | Written · exit 0 | 100% |
+| `run-002` | 11 | 110% | Skipped · exit 4 | 100% |
+| `run-003` | 9 | 90% | Written · exit 0 | 90% |
+| `run-004` | 11 | 110% | Skipped · exit 4 | 90% |
+| `run-005` | 11 | 100% | Written · exit 0 | 100% |
+
+</details>
 
 > [!IMPORTANT]
 > `TargetSpeedPct` is a **request** expressed as a percentage of maximum speed. QNX2Studio does not control physical equipment or measure real-time deadlines. It is not a safety-certified system.
 
-[Quick start](#quick-start) · [First comparison](#first-comparison) · [How QNX runs the lab](#how-qnx-runs-the-lab) · [Reading the evidence](#reading-the-evidence) · [Tests](#tests)
+[Local Codelab](docs/codelab/index.html) · [Markdown guide](docs/codelab/CODELAB.md) · [First comparison](#first-comparison) · [How QNX runs the lab](#how-qnx-runs-the-lab) · [Reading the evidence](#reading-the-evidence) · [Tests](#tests)
 
 ## Quick start
 
@@ -113,6 +142,18 @@ Check **Target** in the top bar. The UI queries `/api/mode` once on load. If you
 
 ## First comparison
 
+For the baseline lab, start a separate project. Lower the threshold in `choose_speed_pct()` from five items to three and compare the two builds at the same queue depth.
+
+```mermaid
+flowchart LR
+    accTitle: Two builds at queue depth four
+    accDescr: Build A requests 30 percent. Lowering the threshold from five to three makes build B request 70 percent for the same input.
+    Q(["Queue depth: 4"]) --> A["Build A · boost_at = 5"]
+    Q --> B["Build B · boost_at = 3"]
+    A --> S["Request 30%"]
+    B --> F["Request 70%"]
+```
+
 1. Open **Learn** for the goal. In **Create**, name your Conveyor Conv1 project and click **Create project**. This copies the [starter](templates/conveyor_conv1/control.c) into your own `src/control.c`.
 2. Remove `#define QNX2STUDIO_STARTER_TODO 1` and replace the function with [version A](templates/conveyor_conv1/control_example_a.c).
 
@@ -195,18 +236,7 @@ The workbench credits the request to this run only if all three checks pass.
 
 ### Why an old value can still appear
 
-QPP keeps the last published target after the app exits. In a new project, remove the starter marker, replace the function body with `return queue_depth * 10u;` and build. Run these inputs in order.
-
-| Queue depth | Decision | Write report | Target readback |
-|---:|---:|---|---|
-| 10 | 100% | Written · exit 0 | 100% |
-| 11 | 110% | Skipped · exit 4 | **100% from the previous run** |
-| 9 | 90% | Written · exit 0 | 90% |
-| 11 | 110% | Skipped · exit 4 | **90% from the previous run** |
-
-Both runs at `11` report `OUTPUT_OUT_OF_RANGE` and `write_ok: false`. **Not attributed** means the visible value cannot be credited to that run. Cap the request with `return queue_depth >= 10u ? 100u : queue_depth * 10u;`, rebuild and run `11` again. This time the app writes 100% and reports `write_ok: true` with exit code 0.
-
-A missing or invalid write report yields `WRITE_UNCONFIRMED` when the write status is unknown. A current signal without a confirmed session run can appear as `OBSERVED_ONLY`.
+QPP keeps the last published target after the app exits. In the [five-run example](#reproduce-the-five-runs), **Not attributed** means the visible value cannot be credited to the selected run. A missing or invalid write report yields `WRITE_UNCONFIRMED` when the write status is unknown. A current signal without a confirmed session run can appear as `OBSERVED_ONLY`.
 
 For a different failure, try the [Codelab's second experiment](https://elepoint.github.io/QNX2Studio/codelab/) in another project. At input `12`, changing `> 12u` to `>= 12u` changes the request from 70% to 90%. Both runs exit successfully. Testing `11`, `12` and `13` reveals the boundary error.
 
