@@ -1,10 +1,10 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1200" height="252" viewBox="0 0 1200 252" role="img" aria-labelledby="title desc">
   <title id="title">Two runs at queue depth 11 on MOCK_QNX</title>
   <desc id="desc">run-002 computed 110, skipped the write and left the earlier 100 in place. run-005 computed and wrote 100 successfully.</desc>
-  <rect x="1" y="1" width="1198" height="250" rx="15" fill="#f5f8fb" stroke="#d9e3ed" stroke-width="2"/>
-  <path d="M32 64h1136M32 157h1136" stroke="#d1dfea" stroke-width="1.5"/>
-  <g font-family="Arial, Helvetica, sans-serif" fill="#10273c">
-    <g font-size="22" font-weight="bold" fill="#50647a">
+  <rect x="1" y="1" width="1198" height="250" rx="15" fill="#f5f8fc" stroke="#d8e1ec" stroke-width="2"/>
+  <path d="M32 64h1136M32 157h1136" stroke="#d8e1ec" stroke-width="1.5"/>
+  <g font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif" fill="#13243b">
+    <g font-size="22" font-weight="650" fill="#50637b">
       <text x="42" y="42">Run</text>
       <text x="254" y="42">C result</text>
       <text x="477" y="42">Write</text>
@@ -12,28 +12,28 @@
       <text x="964" y="42">Value from</text>
     </g>
     <g transform="translate(0 121)" font-size="28">
-      <text x="42" font-family="Consolas, monospace">run-002</text>
-      <text x="254" font-size="35" font-weight="bold">110%</text>
-      <g fill="#a34a13">
+      <text x="42" font-family="'Cascadia Mono', Consolas, monospace">run-002</text>
+      <text x="254" font-size="35" font-weight="700">110%</text>
+      <g fill="#924600">
         <circle cx="447" cy="-10" r="15"/>
         <path d="M440-10h14" stroke="white" stroke-width="3.4" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
-        <text x="477" font-weight="bold">Skipped</text>
+        <text x="477" font-weight="700">Skipped</text>
       </g>
-      <text x="614" font-size="23" fill="#50647a" font-family="Consolas, monospace">exit 4</text>
-      <text x="777" font-size="35" font-weight="bold">100%</text>
-      <text x="964" font-family="Consolas, monospace" fill="#a34a13">run-001</text>
+      <text x="614" font-size="23" fill="#50637b" font-family="'Cascadia Mono', Consolas, monospace">exit 4</text>
+      <text x="777" font-size="35" font-weight="700">100%</text>
+      <text x="964" font-family="'Cascadia Mono', Consolas, monospace" fill="#924600">run-001</text>
     </g>
     <g transform="translate(0 214)" font-size="28">
-      <text x="42" font-family="Consolas, monospace">run-005</text>
-      <text x="254" font-size="35" font-weight="bold">100%</text>
-      <g fill="#006987">
+      <text x="42" font-family="'Cascadia Mono', Consolas, monospace">run-005</text>
+      <text x="254" font-size="35" font-weight="700">100%</text>
+      <g fill="#087054">
         <circle cx="447" cy="-10" r="15"/>
         <path d="M440-10l5 5 9-10" stroke="white" stroke-width="3.4" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
-        <text x="477" font-weight="bold">Written</text>
+        <text x="477" font-weight="700">Written</text>
       </g>
-      <text x="614" font-size="23" fill="#50647a" font-family="Consolas, monospace">exit 0</text>
-      <text x="777" font-size="35" font-weight="bold">100%</text>
-      <text x="964" font-family="Consolas, monospace" fill="#006987">run-005</text>
+      <text x="614" font-size="23" fill="#50637b" font-family="'Cascadia Mono', Consolas, monospace">exit 0</text>
+      <text x="777" font-size="35" font-weight="700">100%</text>
+      <text x="964" font-family="'Cascadia Mono', Consolas, monospace" fill="#087054">run-005</text>
     </g>
   </g>
 </svg>

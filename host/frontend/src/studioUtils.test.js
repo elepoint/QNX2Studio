@@ -120,10 +120,11 @@ describe("phase 2 helpers and UI guards", () => {
     expect(formatCompareInput({ requested_input: null, app_input: 4, input_match: null })).toBe("4 (app read, not published)");
   });
 
-  it("keeps tutor chip readable while preserving global chip styles", () => {
+  it("keeps tutor and status chips readable across dark and light surfaces", () => {
     const css = fs.readFileSync(path.resolve(__dirname, "styles.css"), "utf8");
-    expect(css).toMatch(/\.chip\s*\{\s*background:\s*#1b3646/);
-    expect(css).toMatch(/\.tutor\s+\.chip\s*\{[^}]*background:\s*transparent;[^}]*border:\s*1px solid #1b3646;[^}]*color:\s*var\(--ink\);/);
+    expect(css).toMatch(/\.chip\s*\{\s*background:\s*#162b44;\s*color:\s*white/);
+    expect(css).toMatch(/\.chip\.ok,\s*\.tone-ok\s*\{\s*color:\s*var\(--good\);\s*background:\s*#e1f5ee\s*\}/);
+    expect(css).toMatch(/\.chip\.muted,\s*\.tone-muted\s*\{\s*color:\s*var\(--subtle\);\s*background:\s*#edf2f8\s*\}/);
   });
 });
 

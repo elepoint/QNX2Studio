@@ -122,7 +122,7 @@ export default function TutorPanel({ projectId, target, runId, consent, onConsen
             {Object.entries(PROVIDERS).map(([id, name]) => <option key={id} value={id}>{name}</option>)}
           </select>
         </label>
-        <span className="chip">{info?.configured ? `key: ${info.masked} (${info.source})` : "no key configured"}</span>
+        <span className={`chip ${info?.configured ? "ok" : "muted"}`}>{info?.configured ? `key: ${info.masked} (${info.source})` : "no key configured"}</span>
       </div>
       <details>
         <summary>Local key (stored on this computer only)</summary>
@@ -133,8 +133,8 @@ export default function TutorPanel({ projectId, target, runId, consent, onConsen
         </div>
       </details>
       <label className="consent">
-        <input type="checkbox" checked={!!consent} onChange={(e) => toggleConsent(e.target.checked)} />{" "}
-        Allow sending the items below to the selected provider for this project
+        <input type="checkbox" checked={!!consent} onChange={(e) => toggleConsent(e.target.checked)} />
+        <span>Allow sending the items below to the selected provider for this project</span>
       </label>
       {preview && (
         <details open>
@@ -157,7 +157,7 @@ export default function TutorPanel({ projectId, target, runId, consent, onConsen
         <div className="row">
           <input className="grow" value={question} maxLength={2000} placeholder={runId ? `Ask about ${runId}` : "Ask about the observed values"}
             onChange={(e) => setQuestion(e.target.value)} onKeyDown={(e) => e.key === "Enter" && canAsk && send()} />
-          <button disabled={!canAsk} onClick={send}>Ask</button>
+          <button className="primary" disabled={!canAsk} onClick={send}>Ask</button>
         </div>
         {!consent && <p className="note">Turn on the permission above to enable questions. The lab works fully without this panel.</p>}
       </div>

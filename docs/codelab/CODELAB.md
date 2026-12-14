@@ -352,7 +352,7 @@ try {
 | Saved, but 30% did not change | was the new build ready, and which build id does the latest run show? |
 | Run says 70, drawing is empty | check the run's write_ok, the raw signal value (QPP on LIVE_QNX, mock_io on MOCK_QNX), and the observation time |
 | The app ended but a value remains | the observer shows the last value (QPP on LIVE_QNX, plain file on MOCK_QNX); the run record shows whether this run wrote it |
-| Reopened after restarting the launcher and banner says Run unconfirmed | live attribution resets when the backend restarts so pre-restart values are not assumed current; click Explain in Runs for saved evidence, or Publish Input & Run once to confirm live attribution |
+| Reopened after restarting the launcher and banner says Observed value · Run unconfirmed | live attribution resets when the backend restarts so pre-restart values are not assumed current; click Explain in Runs for saved evidence, or Publish Input & Run once to confirm live attribution |
 | Save says the file changed on disk | another editor changed control.c; click Load the disk version (or Reload from disk) or Overwrite disk with mine |
 
 Optional: click **Assistant** in the top bar (collapsed by default; changes to **Hide Assistant** when open) to open the read-only AI tutor drawer, which can explain a selected run through Gemini, OpenAI, or Anthropic. It needs your own key stored locally under `.runtime/secrets/`, and sends nothing until you allow it for the project. All steps and experiments in this lab work without an API key.

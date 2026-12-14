@@ -490,7 +490,7 @@ export default function App() {
         <div className="modal" role="dialog" aria-modal="true">
           <div className="modal-box">
             <p>You have unsaved changes in control.c.</p>
-            <button disabled={busy || modalSaving} onClick={async () => {
+            <button className="primary" disabled={busy || modalSaving} onClick={async () => {
               const action = pending;
               const scopeToken = scope.current;
               const myPendingSeq = pendingSeqRef.current;
@@ -557,21 +557,26 @@ export default function App() {
       )}
 
       {view === "open" && (
-        <section className="page">
+        <section className="page open-list">
+          <div className="eyebrow">Conveyor Conv1</div>
           <h1>Open a project</h1>
-          {projects.length === 0 && <p>No projects yet. Use Create to start your first one.</p>}
-          <table>
-            <thead><tr><th>Name</th><th>Saved</th><th /></tr></thead>
-            <tbody>
-              {projects.map((p) => (
-                <tr key={p.project_id}>
-                  <td>{p.display_name}<br /><small>{p.project_id}</small></td>
-                  <td>{p.updated_at}</td>
-                  <td><button onClick={() => loadProject(p.project_id)}>Open</button></td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
+          <p>Resume a saved copy with its source edits, builds and run history.</p>
+          {projects.length === 0 ? (
+            <p className="empty-note">No projects yet. Use Create to start your first one.</p>
+          ) : (
+            <table>
+              <thead><tr><th>Name</th><th>Saved</th><th /></tr></thead>
+              <tbody>
+                {projects.map((p) => (
+                  <tr key={p.project_id}>
+                    <td><strong>{p.display_name}</strong><br /><code>{p.project_id}</code></td>
+                    <td className="saved-at">{p.updated_at}</td>
+                    <td className="run-actions"><button onClick={() => loadProject(p.project_id)}>Open</button></td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          )}
         </section>
       )}
 
@@ -622,7 +627,7 @@ export default function App() {
                   <button disabled={!cmpA || !cmpB} onClick={compare}>Compare A and B</button>
                 </div>
                 <div className="runs-scroll">
-                  {tRuns.length === 0 ? <p>No runs on {target} yet.</p> : (
+                  {tRuns.length === 0 ? <p className="muted-note">No runs on {target} yet.</p> : (
                     <table>
                       <thead><tr><th>Run</th><th>Build</th><th>In</th><th>Out</th><th>Write</th><th>Result</th><th /></tr></thead>
                       <tbody>
@@ -673,7 +678,7 @@ export default function App() {
                         {explanation?.run_id ? <>Run <strong>{explanation.run_id}</strong> &middot; </> : null}
                         <small>no API key needed</small>
                       </p>
-                      {explanation ? <Explanation data={explanation} observation={observation} /> : <p>Loading</p>}
+                      {explanation ? <Explanation data={explanation} observation={observation} /> : <p className="muted-note">Loading</p>}
                     </div>
                   )}
                   {activeTab === "compare" && (

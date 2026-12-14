@@ -4,48 +4,335 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Your first QNX control app: write a rule, run it on QNX 8.0, compare two versions</title>
+<link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 36 36'%3E%3Crect width='36' height='36' rx='10' fill='%23075ec9'/%3E%3Cpath d='M6 22h7V12h10v10h7' fill='none' stroke='white' stroke-width='3' stroke-linejoin='round'/%3E%3C/svg%3E">
 <style>
-*{box-sizing:border-box}
-:root{color-scheme:light;--ink:#19342d;--muted:#52655e;--green:#116446;--line:#cfd8cc;--paper:#fafbf5;--rail:#112e27;--mono:"Cascadia Code",Consolas,monospace;--rail-width:280px;--bar:60px}
-body{margin:0;background:var(--paper);color:var(--ink);font:16px/1.64 system-ui,"Segoe UI",sans-serif}
-a{color:#076647;text-underline-offset:.19em}a:hover{text-decoration-thickness:2px}
-button,input{font:inherit}button{cursor:pointer}button,a,input,summary{touch-action:manipulation}button:focus-visible,a:focus-visible,input:focus-visible,summary:focus-visible,[tabindex="-1"]:focus-visible{outline:3px solid #e89725;outline-offset:3px}
-[hidden]{display:none!important}.enhanced-only{display:none}.js .enhanced-only{display:inline-flex}
-.skip{position:fixed;top:-5rem;left:1rem;z-index:9;background:white;padding:.5rem 1rem}.skip:focus{top:0}
-.rail{position:fixed;inset:0 auto 0 0;width:var(--rail-width);background:var(--rail);color:#f3f8ed;display:flex;flex-direction:column;overflow:auto;z-index:3}
-.brand{padding:25px 20px 22px;display:flex;gap:12px;align-items:center;border-bottom:1px solid #385248}.brand-mark{border:1px solid #98c597;border-radius:6px;color:#c0ed9a;font:700 19px var(--mono);padding:5px 6px}.brand strong,.brand small{display:block}.brand strong{font-size:18px;line-height:1.2;letter-spacing:-.03em}.brand small{font-size:12px;color:#bfd1c2}
-.rail nav{padding:16px 10px}.rail nav a{display:grid;grid-template-columns:30px 1fr auto;align-items:center;gap:9px;text-decoration:none;color:#eff7eb;font-weight:560;font-size:13px;line-height:1.35;padding:12px 10px;border:1px solid transparent;border-radius:6px;margin-bottom:3px}
-.rail nav a:hover{background:#1c3f32}.rail nav a[aria-current=step]{background:#274b3d;border-color:#689071}.rail nav small{color:#b9cbbf;font:11px var(--mono)}.rail .indicator{display:grid;place-items:center;height:27px;width:27px;border:1px solid #60776a;color:#cbdacf;border-radius:50%;font:12px var(--mono)}
-.rail .seen .indicator{border-style:double;border-width:3px;color:white}.rail .done .indicator{background:#c5ec9e;color:#173b28;border-color:#c5ec9e}
-.progress-area{margin:auto 21px 19px;padding-top:16px}.progress-area label{font:12px var(--mono);color:#d5e3cf}progress{display:block;width:100%;height:7px;accent-color:#bbdf92;border:0;border-radius:8px;background:#345447;margin:8px 0}progress::-webkit-progress-bar{background:#345447;border-radius:8px}progress::-webkit-progress-value{background:#bbdf92;border-radius:8px}progress::-moz-progress-bar{background:#bbdf92}
-.shell{margin-left:var(--rail-width);min-width:0}.bar{position:sticky;top:0;z-index:2;background:var(--paper);border-bottom:1px solid var(--line);min-height:var(--bar);display:flex;align-items:center;gap:12px;padding:8px clamp(16px,3vw,54px);font-size:13px}.bar .source{margin-left:auto;white-space:nowrap;font-weight:600}.bar .where{color:var(--muted)}.menu,.button-link{align-items:center;justify-content:center;text-decoration:none;font-weight:650;border-radius:6px;padding:7px 12px;border:1px solid #b8c5b8;background:#fff;color:var(--ink)}.menu:hover,.button-link:hover{background:#eef3e8}.menu{gap:7px}
-main{max-width:1000px;margin:auto;padding:clamp(24px,4.5vw,68px) clamp(18px,5vw,76px) 55px}
-article{scroll-margin-top:70px;min-width:0}.kicker{display:flex;align-items:center;gap:12px;font:650 12px var(--mono);color:#316047;margin:0 0 15px}.kicker span+span{border-left:1px solid #9cbcaa;padding-left:12px}
-h1,h2,h3{line-height:1.16;letter-spacing:-.035em;text-wrap:balance}h1{font-size:clamp(30px,3.8vw,56px);font-weight:730;margin:0 0 20px;max-width:30ch}h1 small{display:block;font:540 clamp(17px,1.7vw,24px)/1.4 system-ui,sans-serif;letter-spacing:-.02em;margin-top:12px;color:var(--muted)}
-h2{font-size:clamp(28px,3vw,44px);margin:0 0 20px}#step-0 h2{font-size:24px;margin-top:28px}h3{font-size:clamp(20px,2vw,26px);margin:34px 0 10px}p{margin:12px 0}li+li{margin-top:9px}ol,ul{padding-left:25px}li::marker{color:var(--green);font-weight:750}.intro{font-size:18px;color:#364f45;max-width:76ch}
-blockquote{margin:16px 0;padding:12px 18px;border-left:4px solid var(--green);background:#eff5ea;border-radius:4px;color:#1b382f}blockquote p{margin:0}
-code{font-family:var(--mono);font-size:.89em}p code,li code,td code,.note code,blockquote code{background:#e9eee5;padding:.05em .24em;border-radius:3px;overflow-wrap:anywhere}td code{white-space:nowrap;overflow-wrap:normal}
-.plate{margin:18px 0 24px;border:1px solid #b9c9b8;border-radius:9px;overflow:hidden;background:#f0f5ec}.svg-scroll,.table-scroll{overflow-x:auto}.plate svg{display:block;width:100%;max-width:100%;height:auto}.plate figcaption{border-top:1px solid #ccd7c7;padding:8px 14px;font:12px/1.4 var(--mono);color:#485f51}.plate .box{fill:#fff;stroke:#90a99a}.plate .major{fill:#204c3c;stroke:#1e4739}.plate text{font-family:system-ui,sans-serif;fill:#1c392c}.plate .node,.plate .subnode{text-anchor:middle}.plate .node{font-size:16px;font-weight:680}.plate .subnode{font-size:12px}.plate .bright{fill:white}.plate .pale{fill:#d5e7cd}.plate .lane,.plate .wiretag{font:600 11px var(--mono)}.plate .wire{stroke:#506d62;stroke-width:1.9;fill:none}.plate .divide{stroke:#839d8e;stroke-dasharray:4 5}
-.note{margin:18px 0;padding:14px 18px 15px;border:1px solid var(--note-line);border-left:4px solid var(--note-accent);border-radius:5px;background:var(--note-bg)}.note strong:first-child{display:block;margin-bottom:4px;color:var(--note-accent);font-size:13px}.gotcha{--note-accent:#895309;--note-line:#e6cfaa;--note-bg:#fff7e7}.verified{--note-accent:#196040;--note-line:#bad6bc;--note-bg:#edf7ea}.safety{--note-accent:#8c392d;--note-line:#e3c7ba;--note-bg:#fff1e9}.disclosure{--note-accent:#365d75;--note-line:#c5d6e1;--note-bg:#eff5f8}.note code{background:#ffffff94}
-.snippet{margin:16px 0 21px;border-radius:8px;background:#152c27;color:#e6f0e8;overflow:hidden;border:1px solid #1b3a2f}.snippet ::selection{background:#c5ec9e;color:#112e27}.tools{display:flex;align-items:center;gap:6px;flex-wrap:wrap;background:#233d34;border-bottom:1px solid #41594d;padding:8px 10px}.tools .lang{font:12px var(--mono);color:#dce9db}.tools button{background:transparent;border:1px solid #74877b;border-radius:4px;color:#e3ede3;padding:4px 8px;font:600 12px/1.4 system-ui,sans-serif}.tools button[aria-pressed=true]{background:#d3e5c6;color:#173b28;border-color:#d3e5c6}.tools .copy{margin-left:auto}.tools button:hover{border-color:white}pre{margin:0;overflow:auto;padding:15px 17px 18px;line-height:1.55;tab-size:4}pre code{font-size:13px;color:inherit}
-details.solution{margin:18px 0 22px;border:1px solid #b5cbb4;border-radius:7px;background:#f3f7ef;padding:12px 16px}
-details.solution summary{cursor:pointer;font-weight:650;color:#116446;list-style:none}
-details.solution summary::-webkit-details-marker{display:none}
-details.solution summary::before{content:"+ ";font-family:var(--mono);font-weight:700}
-details.solution[open] summary::before{content:"- "}
-details.solution[open] summary{margin-bottom:12px;padding-bottom:10px;border-bottom:1px solid #cfd8cc}
-.table-scroll{margin:14px 0}table{border-collapse:collapse;width:100%;font-size:14px}th,td{border-bottom:1px solid var(--line);padding:11px 12px;text-align:left;vertical-align:top}th{background:#e9eee5}td:first-child{font-weight:600}
-.checks{padding:17px 20px;border:1px solid #b5cbb4;border-radius:7px;background:#f0f5e9}.checks label{display:flex;align-items:flex-start;gap:11px;padding:5px 0;cursor:pointer}.checks input{accent-color:var(--green);width:17px;height:17px;flex-shrink:0;margin:5px 0 0}
-.pager{border-top:1px solid var(--line);margin-top:30px;padding-top:20px;display:flex;align-items:center;justify-content:space-between;gap:12px}.pager .next{background:var(--green);color:white;border-color:var(--green);margin-left:auto}.pager .next:hover{background:#154a36}.closed .rail{display:none}.closed .shell{margin-left:0}.muted{color:var(--muted)}.sr{position:absolute;width:1px;height:1px;padding:0;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
-@media(max-width:860px){:root{--rail-width:248px}.bar .where{display:none}main{padding-left:22px;padding-right:22px}}
-@media(max-width:700px){.rail{position:static;width:auto;max-height:calc(80dvh - var(--bar));border-bottom:1px solid var(--line)}.js .rail{position:fixed;top:var(--bar);left:0;right:0;bottom:auto;box-shadow:0 12px 18px #132e252e}.brand{padding:12px 18px}.rail nav{padding:8px;display:grid;grid-template-columns:repeat(auto-fit,minmax(195px,1fr))}.rail nav a{padding:8px}.progress-area{margin:0 18px 13px;padding:4px 0}.shell{margin-left:0}.bar{font-size:12px}main{padding:25px 16px 40px}.plate svg{min-width:565px}.table-scroll table{min-width:570px}.tools{gap:5px}.tools button{font-size:11px}.checks{padding:13px 14px}}
-@media print{.rail,.bar,.pager,.tools button,.skip{display:none!important}.shell{margin:0}main{padding:0;max-width:none}article[hidden],.snippet pre[hidden],details.solution>*{display:block!important}article{break-before:page}pre{white-space:pre-wrap}.plate,.note,details.solution{break-inside:avoid}}
+/* Shared Workbench palette and type */
+:root {
+  color-scheme: light;
+  --ink: #13243b;
+  --muted: #50637b;
+  --line: #d8e1ec;
+  --blue: #075ec9;
+  --highlight: #e8f2ff;
+  --good: #087054;
+  --night: #101f33;
+  --rule: #30445c;
+  --mono: "Cascadia Mono", Consolas, "SFMono-Regular", monospace;
+  --rail-width: clamp(292px, 23vw, 344px);
+  --bar: 68px;
+  --gutter: clamp(24px, 4.2vw, 76px);
+  --lesson-top: clamp(32px, 3.4vw, 60px);
+  scroll-padding-top: calc(var(--bar) + 16px);
+}
+* { box-sizing: border-box }
+body {
+  margin: 0;
+  background: white;
+  color: var(--ink);
+  font: 1.0625rem/1.68 -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
+  font-variant-numeric: tabular-nums;
+}
+a { color: var(--blue); text-underline-offset: .19em }
+a:hover { text-decoration-thickness: 2px }
+button, input { font: inherit }
+button, summary { cursor: pointer }
+button, a, input, summary { touch-action: manipulation }
+:focus-visible { outline: 3px solid #2684ff; outline-offset: 2px }
+main:focus { outline: none }
+[hidden], .enhanced-only { display: none !important }
+.js .enhanced-only { display: inline-flex !important }
+.skip { position: fixed; top: -6rem; left: 1rem; z-index: 9; background: white; padding: .5rem 1rem }
+.skip:focus { top: .5rem }
+
+/* The toolbar stays available even when the outline is collapsed. */
+.bar {
+  position: sticky;
+  top: 0;
+  z-index: 3;
+  display: flex;
+  align-items: center;
+  gap: 20px;
+  height: var(--bar);
+  padding: 0 24px;
+  background: white;
+  border-bottom: 1px solid var(--line);
+  font-size: .9375rem;
+}
+.brand, .menu, .source, .button-link { display: inline-flex; align-items: center; gap: 10px; white-space: nowrap }
+.brand { min-width: calc(var(--rail-width) - 44px); flex: none }
+.brand svg { color: var(--blue) }
+.brand strong { font-size: 22px; letter-spacing: -.055em }
+.brand small { font-size: .8125rem; color: var(--muted); border-left: 1px solid var(--line); padding-left: 10px }
+.menu, .button-link {
+  justify-content: center;
+  text-decoration: none;
+  font-weight: 600;
+  border-radius: 9px;
+  padding: 7px 14px;
+  border: 1px solid #c7d3e1;
+  background: white;
+  color: var(--blue);
+}
+.menu { color: var(--ink); gap: 8px; padding: 6px 12px }
+.menu svg, .source svg { width: 18px; height: 18px }
+.menu:hover, .button-link:hover { background: #f1f7ff; border-color: var(--blue); color: var(--blue) }
+.where { color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
+.source { margin-left: auto; font-weight: 600; text-decoration: none; gap: 7px }
+.source:hover { text-decoration: underline }
+
+.rail {
+  position: fixed;
+  inset: var(--bar) auto 0 0;
+  width: var(--rail-width);
+  padding: 0 14px 20px;
+  background: #f5f8fc;
+  border-right: 1px solid var(--line);
+  overflow: auto;
+  overscroll-behavior: contain;
+  z-index: 2;
+}
+.progress-area { margin: 26px 12px 20px; line-height: 1.4 }
+.progress-area label { font-size: .9rem; font-weight: 600 }
+progress { display: block; width: 100%; height: 6px; margin-top: 12px; border: 0; border-radius: 6px; overflow: hidden; accent-color: var(--blue); background: #dce6f2 }
+progress::-webkit-progress-bar { background: #dce6f2 }
+progress::-webkit-progress-value { background: var(--blue) }
+progress::-moz-progress-bar { background: var(--blue) }
+.rail nav a {
+  display: grid;
+  grid-template-columns: 29px 1fr auto;
+  align-items: center;
+  gap: 11px;
+  padding: 14px 12px;
+  border-radius: 11px;
+  text-decoration: none;
+  color: #354a63;
+  font-size: .9375rem;
+  font-weight: 530;
+  line-height: 1.4;
+}
+.rail nav a + a { margin-top: 4px }
+.rail nav a:hover { background: #eaf0f8 }
+.rail nav a[aria-current] { background: #e1eeff; color: #064fa9; font-weight: 650 }
+.rail nav small { font: .8125rem var(--mono); color: var(--muted) }
+.indicator {
+  display: grid;
+  place-items: center;
+  position: relative;
+  width: 29px;
+  height: 29px;
+  background: white;
+  border: 1px solid #bdcce0;
+  border-radius: 50%;
+  font: 600 .875rem var(--mono);
+}
+[aria-current] .indicator { color: white; background: var(--blue); border-color: var(--blue) }
+.done .indicator::after {
+  content: "\2713";
+  position: absolute;
+  right: -5px;
+  bottom: -3px;
+  width: 14px;
+  height: 14px;
+  border: 2px solid white;
+  border-radius: 50%;
+  background: var(--good);
+  color: white;
+  text-align: center;
+  font: bold 11px/14px system-ui, sans-serif;
+}
+
+/* Reading column */
+.shell { margin-left: var(--rail-width) }
+.rail[hidden] + .shell { margin-left: 0 }
+main { max-width: calc(856px + 2 * var(--gutter)); margin: auto; padding: var(--lesson-top) var(--gutter) 64px }
+article { overflow-wrap: anywhere; scroll-margin-top: var(--lesson-top) }
+.kicker { display: flex; align-items: center; gap: 14px; margin: 0 0 16px; font-size: .875rem; font-weight: 600; color: var(--muted) }
+.kicker span:first-child { color: var(--blue); background: var(--highlight); padding: 3px 11px; border-radius: 7px }
+.kicker span + span { font-weight: 500 }
+h1, h2, h3 { line-height: 1.17; letter-spacing: -.035em; text-wrap: balance }
+h1, h2 { font-size: clamp(2rem, 3vw, 2.75rem); margin: 0 0 24px; font-weight: 700 }
+h3, #step-0 h2 { font-size: clamp(1.35rem, 1.85vw, 1.65rem); margin: 36px 0 12px; font-weight: 650 }
+p { margin: 14px 0 }
+li + li { margin-top: 12px }
+ol, ul { padding-left: 1.5em }
+li > ul { margin-top: 10px }
+li::marker { color: var(--blue); font-weight: 700 }
+li { padding-left: .25em }
+.intro { color: #304660; font-size: 1.125rem }
+.muted { color: var(--muted); font-size: .9375rem; line-height: 1.6 }
+.muted em { font-style: normal }
+.hero {
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  background: #f1f7ff;
+  border: 1px solid #d4e4f9;
+  border-radius: 18px;
+  padding: clamp(24px, 2.6vw, 40px);
+  margin-bottom: 18px;
+}
+.hero h1 { max-width: 57%; margin: 0; font-size: clamp(2.1rem, 3.4vw, 3rem); letter-spacing: -.048em; line-height: 1.06 }
+.hero h1 > span { display: block; font-size: .48em; margin-top: 16px; color: #365273; font-weight: 500; letter-spacing: -.018em; line-height: 1.4 }
+.hero .version { white-space: nowrap }
+.hero > svg { position: absolute; z-index: -1; inset: 0 0 0 auto; width: 45%; height: 100% }
+blockquote {
+  margin: 18px 0;
+  padding: 17px 22px;
+  border-left: 4px solid var(--blue);
+  background: #eef6ff;
+  border-radius: 0 12px 12px 0;
+  color: #153f71;
+  font-weight: 500;
+}
+blockquote p { margin: 0 }
+code { font: .91em var(--mono) }
+:not(pre) > code { color: #174981; background: #edf3fa; padding: .08em .3em; border-radius: 4px }
+
+/* Signal diagram and comparison tables */
+.plate, .table-scroll { margin: 18px 0 24px; border: 1px solid var(--line); border-radius: 12px; overflow: hidden }
+.plate { background: #f5f9ff }
+.svg-scroll, .table-scroll { overflow-x: auto }
+.plate svg { display: block; width: 100%; min-width: 740px; height: auto }
+.plate figcaption { border-top: 1px solid var(--line); background: white; padding: 10px 16px; font-size: .875rem; color: var(--muted) }
+.plate .box { fill: white; stroke: #93b5dc }
+.plate .major { fill: #124c91; stroke: #104684 }
+.plate text { font-family: inherit; fill: var(--ink) }
+.plate .node { font-size: 16px; font-weight: 650 }
+.plate .subnode { font-size: 12px; font-weight: 500 }
+.plate .bright { fill: white }
+.plate .pale { fill: #e1efff }
+.plate .lane { font: 600 12px var(--mono); fill: #355780 }
+.plate .wire { stroke: var(--blue); stroke-width: 1.9; fill: none }
+.plate marker path { fill: var(--blue) }
+table { border-collapse: collapse; width: 100%; font-size: .9375rem; line-height: 1.5; overflow-wrap: normal }
+th, td { padding: 12px 14px; text-align: left; vertical-align: top }
+th { background: #eaf2fc; color: #224775 }
+td { border-top: 1px solid var(--line) }
+tbody tr:nth-child(even) { background: #f8faff }
+td:first-child { font-weight: 600 }
+td code { white-space: nowrap }
+#step-5 tbody td:nth-child(2), #step-5 tbody td:nth-child(3), .solution td:not(:first-child) { color: #134a8b; font-weight: 600 }
+.solution table { background: white }
+
+.note, details.solution, .checks { margin: 22px 0; padding: 18px 22px; border: 1px solid var(--line); border-radius: 12px }
+.note { border-color: var(--note-line); background: var(--note-bg); font-size: 1rem }
+.note strong:first-child { display: block; margin-bottom: 6px; color: var(--accent) }
+.gotcha { --accent: #894200; --note-line: #f1d69e; --note-bg: #fff8e9 }
+.verified { --accent: var(--good); --note-line: #b7e1d6; --note-bg: #effaf6 }
+.safety { --accent: #9c3719; --note-line: #f3c7b4; --note-bg: #fff4ef }
+.disclosure { --accent: #194e91; --note-line: #c7daf2; --note-bg: #f1f7ff }
+.note code, blockquote code { color: inherit; background: #ffffffbf }
+
+/* Block code always uses the dark editor surface, including inside lists. */
+.snippet { margin: 16px 0 22px; border-radius: 12px; background: var(--night); color: #eef5ff; overflow: hidden }
+.snippet ::selection { background: #abd9ff; color: var(--night) }
+.tools { display: flex; align-items: center; gap: 10px; background: #1b304b; border-bottom: 1px solid #3a516c; padding: 8px 14px 8px 20px }
+.tools .lang { color: #a9dcff; font: 600 .875rem var(--mono) }
+.copy { margin-left: auto; background: transparent; border: 1px solid #647f9e; border-radius: 7px; color: #eef5ff; padding: 6px 12px; font: 600 .8125rem/1.4 system-ui, sans-serif }
+.copy:hover { background: var(--rule); border-color: white }
+.snippet :focus-visible { outline-color: #93d7ff; outline-offset: -3px }
+pre { margin: 0; overflow: auto; white-space: pre-wrap; padding: 17px 20px 20px; font: 1rem/1.6 var(--mono); tab-size: 4 }
+pre code { background: transparent; padding: 0; color: inherit; font: inherit; white-space: inherit }
+details.solution { border-color: #c0d7f4; background: #f5f9ff }
+.solution summary { font-weight: 600; color: #074eaa; list-style: none; display: flex; align-items: center; gap: 14px }
+.solution summary::-webkit-details-marker { display: none }
+.solution summary::after { content: ""; margin: 0 4px 4px auto; width: 8px; height: 8px; flex: none; border: solid currentColor; border-width: 0 2px 2px 0; transform: rotate(45deg) }
+.solution[open] summary::after { transform: rotate(225deg); margin-bottom: -4px }
+.solution[open] summary { margin-bottom: 12px; padding-bottom: 14px; border-bottom: 1px solid var(--line) }
+.solution > :last-child { margin-bottom: 0 }
+
+.checks { padding-block: 6px; margin-top: 16px }
+.checks label { display: flex; align-items: flex-start; gap: 13px; padding: 13px 0; cursor: pointer; font-size: 1rem }
+.checks label + label { border-top: 1px solid var(--line) }
+.checks input { accent-color: var(--good); width: 19px; height: 19px; flex: none; margin: 4px 0 0; cursor: pointer }
+.checks input:checked + span { color: var(--good) }
+.pager { border-top: 1px solid var(--line); margin-top: 32px; padding-top: 22px; display: flex; justify-content: space-between; flex-wrap: wrap; gap: 12px; font-size: 1rem }
+.pager .next { background: var(--blue); color: white; border-color: var(--blue); margin-left: auto; padding-inline: 24px }
+.pager .next:hover { background: #074eaa }
+
+@media (max-width: 1100px) {
+  :root { --gutter: 28px }
+  .brand small { font-size: .75rem }
+  .rail nav a { padding: 11px 9px; font-size: .875rem }
+}
+@media (max-width: 900px) {
+  :root { --bar: 60px }
+  .bar { padding-inline: 18px; gap: 16px }
+  .brand { min-width: 0 }
+  .where { display: none }
+  .shell { margin-left: 0 }
+  .rail { position: static; width: auto; border-bottom: 1px solid var(--line) }
+  .js .rail { position: fixed; width: min(100%, 360px); box-shadow: 8px 12px 24px #13243b1f }
+  .progress-area { margin: 16px 10px }
+}
+@media (max-width: 640px) {
+  :root { --gutter: 18px; --lesson-top: 24px }
+  body, .intro { font-size: 1rem }
+  .bar { padding-inline: 12px; gap: 10px; font-size: .875rem }
+  .brand { gap: 7px }
+  .brand strong { font-size: 19px }
+  .brand svg { width: 30px; height: 30px }
+  .brand small { display: none }
+  .menu { padding: 6px 10px }
+  .source { padding: 9px }
+  .source svg { width: 21px; height: 21px }
+  .source span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap }
+  main { padding-bottom: 40px }
+  .hero { padding: 22px }
+  .hero h1 { max-width: none; font-size: 2.15rem }
+  .hero h1 > span { font-size: 1.125rem; margin-top: 10px }
+  .hero > svg { display: block; position: static; width: 100%; height: 140px; margin: 8px 0 -12px }
+  .note, details.solution, blockquote { padding: 14px 16px }
+  .checks { padding-inline: 14px }
+  ol, ul { padding-left: 1.25em }
+  li { padding-left: .1em }
+  pre { padding: 14px; font-size: .875rem }
+  .tools { padding: 7px 10px 7px 14px }
+  th, td { padding: 10px; font-size: .875rem }
+  .solution table { min-width: 460px }
+}
+@media print {
+  .rail, .bar, .pager, .js .tools button, .skip { display: none !important }
+  .shell { margin: 0 }
+  main { padding: 0; max-width: none }
+  article[hidden] { display: block !important }
+  article + article { break-before: page }
+  .hero h1 { max-width: none }
+  .hero > svg { display: none }
+  .plate svg, .table-scroll table { min-width: 0 }
+  .table-scroll, .svg-scroll, pre { overflow: visible }
+  table, td code { white-space: normal; overflow-wrap: anywhere }
+  .snippet, .tools, .tools .lang { background: white; color: black }
+  .snippet { border: 1px solid var(--line) }
+  pre { white-space: pre-wrap; font-size: 10pt }
+  .plate, .note, .snippet, tr { break-inside: avoid }
+}
 </style>
 </head>
 <body>
 <a class="skip" href="#reader">Skip to lesson</a>
+<header class="bar">
+  <div class="brand">
+    <svg aria-hidden="true" viewBox="0 0 36 36" width="36" height="36">
+      <rect width="36" height="36" rx="10" fill="currentColor"/>
+      <path d="M6 22h7V12h10v10h7" fill="none" stroke="white" stroke-width="3" stroke-linejoin="round"/>
+    </svg>
+    <strong>QNX2Studio</strong><small>QNX 8.0 Codelab</small>
+  </div>
+  <button type="button" id="menu" class="menu enhanced-only" aria-expanded="true" aria-controls="rail">
+    <svg aria-hidden="true" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6">
+      <rect x="2" y="3" width="16" height="14" rx="3"/><path d="M8 3v14"/>
+    </svg>Steps
+  </button>
+  <span class="where">Overview and architecture</span>
+  <a class="source" href="CODELAB.md" title="Markdown source">
+    <svg aria-hidden="true" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+      <path d="m5.5 5-4 5 4 5M14.5 5l4 5-4 5M12 3 8 17"/>
+    </svg><span>Markdown source</span>
+  </a>
+</header>
 <aside id="rail" class="rail" aria-label="Codelab outline">
-<div class="brand"><span class="brand-mark" aria-hidden="true">Q2</span><div><strong>QNX2Studio</strong><small>QNX 8.0 Codelab</small></div></div>
+<div class="progress-area"><label for="progress" id="progress-label">0 of 8 steps complete</label><progress id="progress" value="0" max="8"></progress></div>
 <nav id="outline" aria-label="Steps">
 <a href="#step-0" data-name="Overview and architecture"><span class="indicator" aria-hidden="true">0</span><span>Overview and architecture</span><small>5m</small></a>
 <a href="#step-1" data-name="Set up the host"><span class="indicator" aria-hidden="true">1</span><span>Set up the host</span><small>10m</small></a>
@@ -56,13 +343,54 @@ details.solution[open] summary{margin-bottom:12px;padding-bottom:10px;border-bot
 <a href="#step-6" data-name="Reopen, then try two additional experiments"><span class="indicator" aria-hidden="true">6</span><span>Reopen, then try two additional experiments</span><small>15m</small></a>
 <a href="#step-7" data-name="What OBSERVE guarantees, and troubleshooting"><span class="indicator" aria-hidden="true">7</span><span>What OBSERVE guarantees, and troubleshooting</span><small>8m</small></a>
 </nav>
-<div class="progress-area"><label for="progress" id="progress-label">0 of 8 steps complete</label><progress id="progress" value="0" max="8"></progress></div>
 </aside>
 <div class="shell">
-<header class="bar"><button type="button" id="menu" class="menu enhanced-only" aria-expanded="true" aria-controls="rail"><span aria-hidden="true">&#9776;</span> Steps</button><span class="where">Overview and architecture</span><a class="source" href="CODELAB.md">Markdown source</a></header>
 <main id="reader" tabindex="-1">
 <article id="step-0" aria-labelledby="heading-0"><p class="kicker"><span>Overview</span><span>5 min</span></p>
-<h1 tabindex="-1">Your first QNX control app: write a rule, run it on QNX 8.0, compare two versions</h1>
+<div class="hero">
+  <h1 tabindex="-1">Your first QNX control app: <span>write a rule, run it on <span class="version">QNX 8.0</span>, compare two versions</span></h1>
+  <svg aria-hidden="true" viewBox="0 0 360 240" fill="none">
+    <defs>
+      <pattern id="grid" width="16" height="16" patternUnits="userSpaceOnUse">
+        <circle cx="1" cy="1" r="1" fill="#aac9ef"/>
+      </pattern>
+      <linearGradient id="rail-face" x2="0" y2="1">
+        <stop stop-color="#418bee"/><stop offset="1" stop-color="#0755b4"/>
+      </linearGradient>
+      <linearGradient id="roller" x2="0" y2="1">
+        <stop stop-color="#fff"/><stop offset="1" stop-color="#a8cef8"/>
+      </linearGradient>
+      <g id="parcel" stroke="#095aba" stroke-linejoin="round" stroke-width="1.3">
+        <path d="M0 0 38-14 64 3 26 17Z" fill="#e4f2ff"/>
+        <path d="M0 0 26 17V51L0 34Z" fill="#87bbff"/>
+        <path d="M26 17 64 3V37L26 51Z" fill="url(#rail-face)"/>
+        <path d="m15-5 26 17v10l9-3V9L24-8" fill="#bbdefe" stroke="none"/>
+      </g>
+      <g id="drum" stroke="#3e83ce">
+        <path d="M0 0q-5 2-2 8l64 41 6-9L5 0Z" fill="url(#roller)"/>
+        <circle cx="65" cy="45" r="5.4" fill="white"/>
+      </g>
+      <g id="bank">
+        <use href="#drum"/><use href="#drum" x="15" y="-5.5"/><use href="#drum" x="30" y="-11"/>
+        <use href="#drum" x="45" y="-16.5"/><use href="#drum" x="60" y="-22"/>
+      </g>
+    </defs>
+    <rect width="360" height="240" fill="url(#grid)" opacity=".75"/>
+    <g stroke="#508fd4" stroke-dasharray="4 4">
+      <path d="M6 148 305 38M80 208 356 107M10 128 126 204M227 38 350 118"/>
+    </g>
+    <path d="m34 160 222-82 75 48-222 83Z" fill="#d7e9ff"/>
+    <g stroke="#125aa9" stroke-width="1.5" stroke-linejoin="round">
+      <path d="m42 134 222-82 66 44-222 82Z" fill="#b9daff"/>
+      <use href="#bank" x="47" y="133"/><use href="#bank" x="122" y="105.5"/><use href="#bank" x="197" y="78"/>
+      <path d="m108 178 222-82v18l-222 82Z" fill="url(#rail-face)"/>
+      <path d="m42 134 66 44v18l-66-44Z" fill="#96c6ff"/>
+      <path d="m43 141 65 43 221-82" stroke="#fff" opacity=".7"/>
+    </g>
+    <use href="#parcel" x="81" y="92"/><use href="#parcel" x="137" y="71"/>
+    <path d="m217 102 50-18m-13-3 13 3-8 10" stroke="#075ec9" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+  </svg>
+</div>
 <p class="muted"><em>QNX2Studio codelab. Step durations cover the hands-on steps only and exclude external tool installation, QNX image download, and VM setup. Commands and outputs marked Verified were captured on an earlier baseline verification run on Windows 10, QNX SDP 8.0 (<code>qcc</code> / <code>gcc_ntox86_64</code>), QEMU 11.1.0, a QNX 8.0 x86_64 Quick Start guest, and QPP v1.1.0.</em></p>
 <h2 id="heading-0" tabindex="-1">Overview and architecture</h2><p class="intro">A virtual conveyor, Conv1, has items waiting in front of it. You write one C function, <code>choose_speed_pct()</code>, that picks a target belt speed in percent of maximum. The app reads the queue once, publishes one value, and exits. The value is a request; it does not mean a physical belt moved or measure real-time deadlines.</p>
 <h3>Why QNX</h3>
@@ -73,7 +401,7 @@ details.solution[open] summary{margin-bottom:12px;padding-bottom:10px;border-bot
 <h3>How a value travels</h3>
 <figure class="plate"><div class="svg-scroll"><svg role="img" aria-labelledby="t d" viewBox="0 0 760 150" xmlns="http://www.w3.org/2000/svg">
 <title id="t">Signal path</title><desc id="d">Your control.c runs on QNX, writes a QPP signal, qpp_adaptor in OBSERVE mode exposes it read-only to the host API and the workbench.</desc>
-<defs><marker id="a" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M0 0 9 5 0 10z" fill="#506d62"/></marker></defs>
+<defs><marker id="a" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M0 0 9 5 0 10z" fill="#075ec9"/></marker></defs>
 <g class="box"><rect x="8" y="40" width="120" height="60" rx="6"/><rect x="158" y="40" width="130" height="60" rx="6"/><rect x="318" y="40" width="140" height="60" rx="6" class="major"/><rect x="488" y="40" width="120" height="60" rx="6"/><rect x="636" y="40" width="116" height="60" rx="6"/></g>
 <g class="node" text-anchor="middle"><text x="68" y="66">control.c</text><text x="68" y="84" class="subnode">your rule</text>
 <text x="223" y="66">Conv1 app</text><text x="223" y="84" class="subnode">QNX or host</text>
@@ -277,7 +605,7 @@ Invoke-RestMethod http://127.0.0.1:1502/api/health</code></pre></div>
     "HTTP $([int]$_.Exception.Response.StatusCode) $($_.ErrorDetails.Message)"
 }</code></pre></div>
 <aside class="note verified"><strong>Verified output (earlier baseline run)</strong>On <code>LIVE_QNX</code> (<code>:1502/api/fault</code>): <code>HTTP 409 {"ok":false,"reason":"READ_ONLY_OBSERVE_MODE","access_mode":"OBSERVE"}</code> (host <code>:8000/api/fault</code> returns <code>HTTP 409 {"ok":false,"reason":"READ_ONLY_OBSERVE_MODE","host_mode":"OBSERVE","target_mode":null}</code>). The guest's process list and both signal files were identical before and after all blocked requests. This claim covers the observation interface, not operating-system write permissions on QPP files.</aside>
-<div class="table-scroll"><table><thead><tr><th>Symptom</th><th>Check first</th></tr></thead><tbody><tr><td>A value shows a dash</td><td>the signal may be unpublished, the path may differ, or the target may be disconnected; a real 0 shows as 0</td></tr><tr><td>Saved, but 30% did not change</td><td>was the new build ready, and which build id does the latest run show?</td></tr><tr><td>Run says 70, drawing is empty</td><td>check the run's write_ok, the raw signal value (QPP on LIVE_QNX, mock_io on MOCK_QNX), and the observation time</td></tr><tr><td>The app ended but a value remains</td><td>the observer shows the last value (QPP on LIVE_QNX, plain file on MOCK_QNX); the run record shows whether this run wrote it</td></tr><tr><td>Reopened after restarting the launcher and banner says Run unconfirmed</td><td>live attribution resets when the backend restarts so pre-restart values are not assumed current; click Explain in Runs for saved evidence, or Publish Input &amp; Run once to confirm live attribution</td></tr><tr><td>Save says the file changed on disk</td><td>another editor changed control.c; click Load the disk version (or Reload from disk) or Overwrite disk with mine</td></tr></tbody></table></div>
+<div class="table-scroll"><table><thead><tr><th>Symptom</th><th>Check first</th></tr></thead><tbody><tr><td>A value shows a dash</td><td>the signal may be unpublished, the path may differ, or the target may be disconnected; a real 0 shows as 0</td></tr><tr><td>Saved, but 30% did not change</td><td>was the new build ready, and which build id does the latest run show?</td></tr><tr><td>Run says 70, drawing is empty</td><td>check the run's write_ok, the raw signal value (QPP on LIVE_QNX, mock_io on MOCK_QNX), and the observation time</td></tr><tr><td>The app ended but a value remains</td><td>the observer shows the last value (QPP on LIVE_QNX, plain file on MOCK_QNX); the run record shows whether this run wrote it</td></tr><tr><td>Reopened after restarting the launcher and banner says Observed value · Run unconfirmed</td><td>live attribution resets when the backend restarts so pre-restart values are not assumed current; click Explain in Runs for saved evidence, or Publish Input &amp; Run once to confirm live attribution</td></tr><tr><td>Save says the file changed on disk</td><td>another editor changed control.c; click Load the disk version (or Reload from disk) or Overwrite disk with mine</td></tr></tbody></table></div>
 <p>Optional: click <strong>Assistant</strong> in the top bar (collapsed by default; changes to <strong>Hide Assistant</strong> when open) to open the read-only AI tutor drawer, which can explain a selected run through Gemini, OpenAI, or Anthropic. It needs your own key stored locally under <code>.runtime/secrets/</code>, and sends nothing until you allow it for the project. All steps and experiments in this lab work without an API key.</p>
 <h3>Verify this step</h3><div class="checks" role="group" aria-label="Step verification"><label><input id="check-7-0" type="checkbox"><span>Both routes: I saw the 409 response from http://127.0.0.1:8000/api/fault (LIVE_QNX also checks :1502).</span></label><label><input id="check-7-1" type="checkbox"><span>I know the difference between MOCK_QNX plain-file readback and LIVE_QNX QPP readback, and I completed the lab without an AI API key.</span></label></div>
 <nav class="pager" aria-label="Step navigation"><a class="button-link" href="#step-6">&#8592; Previous</a></nav></article>
@@ -290,8 +618,44 @@ function show(){let i=Math.max(0,arts.findIndex(a=>'#'+a.id===location.hash));ar
 function progress(){let done=0;arts.forEach((a,n)=>{const boxes=[...a.querySelectorAll('.checks input')];const all=boxes.length&&boxes.every(b=>b.checked);links[n].classList.toggle('done',all);if(all)done++});bar.value=done;label.textContent=done+' of '+arts.length+' steps complete'}
 checks.forEach(c=>{c.checked=saved.has(c.id);c.addEventListener('change',()=>{c.checked?saved.add(c.id):saved.delete(c.id);try{localStorage.setItem('qnx2studio-codelab',JSON.stringify([...saved]))}catch{}progress()})});
 document.querySelectorAll('.copy').forEach(b=>b.addEventListener('click',async()=>{const text=b.closest('.snippet').querySelector('code').textContent;try{await navigator.clipboard.writeText(text);b.textContent='Copied'}catch{const r=document.createRange();r.selectNodeContents(b.closest('.snippet').querySelector('code'));getSelection().removeAllRanges();getSelection().addRange(r);b.textContent='Press Ctrl+C'}setTimeout(()=>b.textContent='Copy',1800)}));
-menu.addEventListener('click',()=>{const open=menu.getAttribute('aria-expanded')!=='true';menu.setAttribute('aria-expanded',open);rail.style.display=open?'':'none'});
-addEventListener('beforeprint',()=>document.querySelectorAll('details').forEach(d=>d.open=true));
+const compact = matchMedia('(max-width: 900px)');
+function setOutline(open) {
+  rail.hidden = !open;
+  menu.setAttribute('aria-expanded', String(open));
+}
+setOutline(!compact.matches);
+compact.addEventListener('change', () => setOutline(!compact.matches));
+menu.addEventListener('click', () => {
+  setOutline(rail.hidden);
+  if (compact.matches && !rail.hidden) rail.querySelector('[aria-current]').focus();
+});
+rail.addEventListener('click', event => {
+  if (compact.matches && event.target.closest('a')) {
+    setOutline(false);
+    document.querySelector('#reader').focus({preventScroll: true});
+  }
+});
+document.addEventListener('keydown', event => {
+  if (event.key === 'Escape' && compact.matches && !rail.hidden) {
+    setOutline(false);
+    menu.focus();
+  }
+});
+document.addEventListener('click', event => {
+  if (compact.matches && !rail.contains(event.target) && !menu.contains(event.target)) setOutline(false);
+});
+// Include solutions in print without revealing them in the lesson afterwards.
+const printOnly = new Set();
+addEventListener('beforeprint', () => {
+  document.querySelectorAll('details.solution:not([open])').forEach(solution => {
+    printOnly.add(solution);
+    solution.open = true;
+  });
+});
+addEventListener('afterprint', () => {
+  printOnly.forEach(solution => solution.open = false);
+  printOnly.clear();
+});
 addEventListener('hashchange',show);document.documentElement.classList.add('js');show();
 </script>
 </body>
